@@ -1,7 +1,8 @@
 
 import io
 import json
-import sqlite3
+import os
+import psycopg
 from pathlib import Path
 from datetime import datetime, date
 from xml.sax.saxutils import escape
@@ -10,7 +11,6 @@ import pandas as pd
 import streamlit as st
 
 from database.db import connect
-from config import DB_PATH
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT, TA_RIGHT, TA_CENTER
@@ -28,8 +28,9 @@ from reportlab.platypus import (
 # Embedded Unicode font family: supports the Indian Rupee symbol in generated PDFs.
 EXDELLS_FONT = "ExdellsUnicode"
 EXDELLS_FONT_BOLD = "ExdellsUnicode-Bold"
-pdfmetrics.registerFont(TTFont(EXDELLS_FONT, r"C:\Windows\Fonts\segoeui.ttf"))
-pdfmetrics.registerFont(TTFont(EXDELLS_FONT_BOLD, r"C:\Windows\Fonts\segoeuib.ttf"))
+FONT_DIR = Path(__file__).resolve().parents[1] / "brand_assets" / "fonts"
+pdfmetrics.registerFont(TTFont(EXDELLS_FONT, str(FONT_DIR / "NotoSans-Regular.ttf")))
+pdfmetrics.registerFont(TTFont(EXDELLS_FONT_BOLD, str(FONT_DIR / "NotoSans-Bold.ttf")))
 pdfmetrics.registerFontFamily(
     EXDELLS_FONT,
     normal=EXDELLS_FONT,
@@ -164,7 +165,7 @@ from utils.ui import apply_branding
 apply_branding()
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT_DIR = ROOT / "data" / "quotations"
+OUT_DIR = Path(os.getenv("EXDELLS_QUOTATION_DIR", str(ROOT / "data" / "quotations")))
 ASSET_DIR = ROOT / "brand_assets" / "official"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -188,23 +189,8 @@ CIN = "U27400RJ2023PTC089252"
 
 
 def init_quotes():
-    with connect() as con:
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS quotations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                quotation_no TEXT NOT NULL UNIQUE,
-                customer_name TEXT NOT NULL,
-                phone TEXT DEFAULT '',
-                total REAL DEFAULT 0,
-                pdf_path TEXT DEFAULT '',
-                data_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-        """)
-        con.execute("""
-            CREATE INDEX IF NOT EXISTS idx_quotations_created
-            ON quotations(created_at)
-        """)
+    # Supabase quotations table and indexes are already migrated.
+    pass
 
 
 def next_quote_number():
@@ -1093,7 +1079,7 @@ with tab_new:
                     file_name=f"{safe_no}.pdf",mime="application/pdf",
                     type="primary",use_container_width=True)
                 st.caption(f"Saved in CRM: {pdf_path}")
-            except sqlite3.IntegrityError:
+            except psycopg.IntegrityError:
                 st.error("This proposal number already exists in quotation history. Use a new number.")
             except Exception as exc:
                 st.error(f"PDF generation failed: {exc}")

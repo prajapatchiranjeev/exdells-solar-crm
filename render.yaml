@@ -12,5 +12,5 @@ services:
       mountPath: /var/data
       sizeGB: 1
     envVars:
-      - key: EXDELLS_DB_PATH
-        value: /var/data/leads.sqlite3
+      - key: EXDELLS_QUOTATION_DIR
+        value: /var/data/quotations

@@ -1,11 +1,12 @@
-import sqlite3
-import hashlib
+﻿import hashlib
 import secrets
 import hmac
 from datetime import datetime, timezone
 
+import psycopg
 import streamlit as st
-from config import DB_PATH
+
+from database.pg_compat import connect
 
 ROLES = [
     "Admin", "Manager", "Telecaller",
@@ -34,26 +35,15 @@ PAGE_ACCESS = {
     ],
 }
 
+
 def db():
-    con = sqlite3.connect(str(DB_PATH), timeout=30)
-    con.row_factory = sqlite3.Row
-    return con
+    return connect()
+
 
 def init_auth():
-    with db() as con:
-        con.execute("""
-        CREATE TABLE IF NOT EXISTS user_accounts (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            full_name TEXT NOT NULL,
-            email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-            password_hash TEXT NOT NULL,
-            salt TEXT NOT NULL,
-            role TEXT NOT NULL DEFAULT 'Pending',
-            status TEXT NOT NULL DEFAULT 'pending',
-            created_at TEXT NOT NULL,
-            approved_at TEXT
-        )
-        """)
+    # Existing user_accounts table and credentials are already migrated.
+    return None
+
 
 def hash_password(password, salt):
     return hashlib.pbkdf2_hmac(
@@ -61,9 +51,12 @@ def hash_password(password, salt):
         bytes.fromhex(salt), 310000
     ).hex()
 
+
 def create_account(name, email, password, role, status):
     salt = secrets.token_hex(16)
     digest = hash_password(password, salt)
+    now = datetime.now(timezone.utc).isoformat()
+
     with db() as con:
         con.execute("""
             INSERT INTO user_accounts
@@ -71,25 +64,31 @@ def create_account(name, email, password, role, status):
             VALUES (?,?,?,?,?,?,?,?)
         """, (
             name.strip(), email.strip().lower(), digest, salt,
-            role, status, datetime.now(timezone.utc).isoformat(),
-            datetime.now(timezone.utc).isoformat() if status == "active" else None
+            role, status, now, now if status == "active" else None
         ))
+
 
 def account_count():
     with db() as con:
-        return con.execute("SELECT COUNT(*) FROM user_accounts").fetchone()[0]
+        return con.execute(
+            "SELECT COUNT(*) FROM user_accounts"
+        ).fetchone()[0]
+
 
 def login(email, password):
     with db() as con:
         user = con.execute(
-            "SELECT * FROM user_accounts WHERE email=? COLLATE NOCASE",
+            "SELECT * FROM user_accounts WHERE LOWER(email)=LOWER(?)",
             (email.strip(),)
         ).fetchone()
+
     if not user or user["status"] != "active":
         return None
+
     digest = hash_password(password, user["salt"])
     if not hmac.compare_digest(digest, user["password_hash"]):
         return None
+
     return {
         "id": user["id"],
         "full_name": user["full_name"],
@@ -98,19 +97,27 @@ def login(email, password):
         "status": user["status"]
     }
 
+
 def auth_screen():
-    st.markdown("<h1 style='text-align:center'>?? EXDELLS CRM</h1>", unsafe_allow_html=True)
+    st.markdown(
+        "<h1 style='text-align:center'>EXDELLS CRM</h1>",
+        unsafe_allow_html=True
+    )
     st.caption("Secure Team Access")
 
     if account_count() == 0:
         st.subheader("Create Super Admin Account")
         st.info("First account will receive full Super Admin access.")
+
         with st.form("first_admin"):
             name = st.text_input("Full name")
             email = st.text_input("Email")
             password = st.text_input("Create password", type="password")
             confirm = st.text_input("Confirm password", type="password")
-            submitted = st.form_submit_button("Create Super Admin", type="primary")
+            submitted = st.form_submit_button(
+                "Create Super Admin", type="primary"
+            )
+
         if submitted:
             if not name.strip() or not email.strip() or "@" not in email:
                 st.error("Enter a valid name and email.")
@@ -120,10 +127,12 @@ def auth_screen():
                 st.error("Passwords do not match.")
             else:
                 try:
-                    create_account(name, email, password, "Super Admin", "active")
+                    create_account(
+                        name, email, password, "Super Admin", "active"
+                    )
                     st.success("Super Admin created. Please sign in.")
                     st.rerun()
-                except sqlite3.IntegrityError:
+                except psycopg.IntegrityError:
                     st.error("This email is already registered.")
         return
 
@@ -132,8 +141,11 @@ def auth_screen():
     with login_tab:
         with st.form("login_form"):
             email = st.text_input("Email", key="login_email")
-            password = st.text_input("Password", type="password", key="login_password")
+            password = st.text_input(
+                "Password", type="password", key="login_password"
+            )
             submitted = st.form_submit_button("Sign In", type="primary")
+
         if submitted:
             user = login(email, password)
             if user:
@@ -146,9 +158,14 @@ def auth_screen():
         with st.form("signup_form"):
             name = st.text_input("Full name", key="signup_name")
             email = st.text_input("Work email", key="signup_email")
-            password = st.text_input("Create password", type="password", key="signup_password")
-            confirm = st.text_input("Confirm password", type="password", key="signup_confirm")
+            password = st.text_input(
+                "Create password", type="password", key="signup_password"
+            )
+            confirm = st.text_input(
+                "Confirm password", type="password", key="signup_confirm"
+            )
             submitted = st.form_submit_button("Request Account")
+
         if submitted:
             if not name.strip() or "@" not in email:
                 st.error("Enter a valid name and email.")
@@ -158,10 +175,15 @@ def auth_screen():
                 st.error("Passwords do not match.")
             else:
                 try:
-                    create_account(name, email, password, "Pending", "pending")
-                    st.success("Signup request submitted. Admin approval is required.")
-                except sqlite3.IntegrityError:
+                    create_account(
+                        name, email, password, "Pending", "pending"
+                    )
+                    st.success(
+                        "Signup request submitted. Admin approval is required."
+                    )
+                except psycopg.IntegrityError:
                     st.error("This email is already registered.")
+
 
 def require_auth(page_name):
     init_auth()
@@ -172,7 +194,6 @@ def require_auth(page_name):
         auth_screen()
         st.stop()
 
-    # Re-check account status and role from the database on every page load.
     with db() as con:
         current = con.execute("""
             SELECT id, full_name, email, role, status
@@ -189,10 +210,11 @@ def require_auth(page_name):
     user = dict(current)
     st.session_state["exdells_user"] = user
 
-    # Deny access by default if a page has no explicit permission mapping.
     allowed = PAGE_ACCESS.get(page_name, [])
     if user["role"] not in allowed:
-        st.error("Access denied. Your role does not have permission to open this module.")
+        st.error(
+            "Access denied. Your role does not have permission to open this module."
+        )
         st.caption("Contact your Exdells Super Admin if you need access.")
         st.stop()
 
@@ -218,7 +240,7 @@ def require_auth(page_name):
                 st.caption("No pending requests.")
 
             for item in pending:
-                st.write(f"{item['full_name']} ? {item['email']}")
+                st.write(f"{item['full_name']} - {item['email']}")
                 role = st.selectbox(
                     "Assign role",
                     ROLES,
@@ -246,4 +268,3 @@ def require_auth(page_name):
                             WHERE id=? AND status='pending'
                         """, (item["id"],))
                     st.rerun()
-

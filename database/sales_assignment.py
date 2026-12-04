@@ -1,7 +1,6 @@
-import sqlite3
 from datetime import datetime, timezone
 
-from config import DB_PATH, DATA_DIR
+from database.pg_compat import connect
 
 
 ALLOWED_TABLES = ("leads", "residential_leads")
@@ -57,61 +56,8 @@ def now_utc():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def connect():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(DB_PATH, timeout=30)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA foreign_keys=ON")
-    return con
-
-
 def initialize_team():
-    with connect() as con:
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS team_members (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                role TEXT NOT NULL
-                    CHECK(role IN ('Salesperson','Telecaller','Manager')),
-                active INTEGER NOT NULL DEFAULT 1,
-                created_at TEXT NOT NULL,
-                UNIQUE(name, role)
-            )
-        """)
-
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS lead_assignment_history (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                lead_table TEXT NOT NULL,
-                lead_id INTEGER NOT NULL,
-                salesperson TEXT,
-                telecaller TEXT,
-                assigned_by TEXT DEFAULT 'System',
-                assigned_at TEXT NOT NULL
-            )
-        """)
-
-        con.execute('''
-            CREATE TABLE IF NOT EXISTS notifications (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                recipient_name TEXT NOT NULL,
-                recipient_role TEXT NOT NULL,
-                title TEXT NOT NULL,
-                message TEXT NOT NULL,
-                lead_table TEXT,
-                lead_id INTEGER,
-                is_read INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL
-            )
-        ''')
-        con.execute('''
-            CREATE INDEX IF NOT EXISTS idx_notifications_recipient
-            ON notifications(recipient_name, recipient_role, is_read)
-        ''')
-
-        # Team members are now managed manually through Admin Team Directory.
-
-
+    pass
 
 def list_team(role=None, active_only=True):
     with connect() as con:

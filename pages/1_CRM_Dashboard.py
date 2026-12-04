@@ -1,10 +1,8 @@
-from pathlib import Path
 from datetime import date
-import sqlite3
 import pandas as pd
 import streamlit as st
+from database.pg_compat import connect
 
-from config import DB_PATH
 from utils.ui import apply_branding
 
 st.set_page_config(page_title="Exdells | Operations Command Center", page_icon="??", layout="wide")
@@ -15,27 +13,30 @@ apply_branding()
 
 
 def load_data():
-    db = Path(DB_PATH).resolve()
-    if not db.exists():
-        raise FileNotFoundError(f"Database not found: {db}")
-
-    con = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)
-    con.row_factory = sqlite3.Row
+    con = connect()
 
     def exists(table):
         return con.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = ?",
+            (table,)
         ).fetchone() is not None
 
     def cols(table):
         if not exists(table):
             return set()
-        return {r["name"] for r in con.execute(f'PRAGMA table_info("{table}")')}
+        return {
+            r["column_name"] for r in con.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ?",
+                (table,)
+            ).fetchall()
+        }
 
     def count(table, condition="1=1"):
         if not exists(table):
             return 0
-        return con.execute(f'SELECT COUNT(*) FROM "{table}" WHERE {condition}').fetchone()[0]
+        return con.execute(
+            f'SELECT COUNT(*) AS total FROM "{table}" WHERE {condition}'
+        ).fetchone()["total"]
 
     def grouped(table, column, limit=15):
         if column not in cols(table):
@@ -46,48 +47,34 @@ def load_data():
             FROM "{table}"
             GROUP BY label ORDER BY total DESC LIMIT ?
         '''
-        return [dict(r) for r in con.execute(sql, (limit,))]
+        return [dict(r) for r in con.execute(sql, (limit,)).fetchall()]
 
     try:
         bc, rc = cols("leads"), cols("residential_leads")
         leads_total = count("leads")
-        excel_residential = count(
-            "leads",
-            "LOWER(TRIM(COALESCE(category,'')))='residential solar customer'"
-        ) if "category" in bc else 0
-        commercial = count(
-            "leads",
-            "LOWER(TRIM(COALESCE(category,'')))='commercial solar customer'"
-        ) if "category" in bc else 0
+        excel_residential = count("leads", "LOWER(TRIM(COALESCE(category,'')))='residential solar customer'") if "category" in bc else 0
+        commercial = count("leads", "LOWER(TRIM(COALESCE(category,'')))='commercial solar customer'") if "category" in bc else 0
 
         residential = excel_residential + count("residential_leads")
         prospects = max(0, leads_total - excel_residential - commercial)
         total = leads_total + count("residential_leads")
-        team = count("team_members", "active=1" if "active" in cols("team_members") else "1=1")
+        team_fields = cols("team_members")
+        team = count("team_members", "LOWER(COALESCE(active::text, '')) IN ('1', 'true')" if "active" in team_fields else "1=1")
 
         assigned = 0
         for table, fields in (("leads", bc), ("residential_leads", rc)):
-            checks = [
-                f'(NULLIF(TRIM("{x}"), "") IS NOT NULL)'
-                for x in ("assigned_salesperson", "assigned_telecaller") if x in fields
-            ]
+            checks = [f"(NULLIF(TRIM(\"{x}\"), '') IS NOT NULL)" for x in ("assigned_salesperson", "assigned_telecaller") if x in fields]
             if checks:
-                assigned += con.execute(
-                    f'SELECT COUNT(*) FROM "{table}" WHERE ' + " OR ".join(checks)
-                ).fetchone()[0]
+                assigned += con.execute(f'SELECT COUNT(*) AS total FROM "{table}" WHERE ' + " OR ".join(checks)).fetchone()["total"]
 
         followup_values = []
         for table, fields in (("leads", bc), ("residential_leads", rc)):
             if "next_followup" in fields:
-                followup_values.extend(r[0] for r in con.execute(
-                    f'''SELECT next_followup FROM "{table}"
-                        WHERE next_followup IS NOT NULL AND TRIM(next_followup) != '' '''
-                ))
+                followup_values.extend(r["next_followup"] for r in con.execute(
+                    f'''SELECT next_followup FROM "{table}" WHERE next_followup IS NOT NULL AND TRIM(next_followup) != '' '''
+                ).fetchall())
 
-        parsed = pd.to_datetime(
-            pd.Series(followup_values, dtype="string"),
-            errors="coerce", dayfirst=True
-        ).dropna()
+        parsed = pd.to_datetime(pd.Series(followup_values, dtype="string"), errors="coerce", dayfirst=True).dropna()
         today = pd.Timestamp(date.today())
         if len(parsed):
             overdue = int((parsed.dt.normalize() < today).sum())
@@ -95,36 +82,24 @@ def load_data():
         else:
             overdue = upcoming = 0
 
-        direct_solar = count(
-            "leads",
-            "LOWER(TRIM(COALESCE(lead_segment,'')))='direct solar customers'"
-        ) if "lead_segment" in bc else 0
-
-        identified_solar = count(
-            "leads",
-            "LOWER(TRIM(COALESCE(category,''))) IN ('commercial solar customer','housing society solar')"
-        ) if "category" in bc else 0
+        direct_solar = count("leads", "LOWER(TRIM(COALESCE(lead_segment,'')))='direct solar customers'") if "lead_segment" in bc else 0
+        identified_solar = count("leads", "LOWER(TRIM(COALESCE(category,''))) IN ('commercial solar customer','housing society solar')") if "category" in bc else 0
 
         name_col = next((x for x in ("business_name", "name", "company_name", "business") if x in bc), None)
         recent = []
         if name_col:
-            fields = [name_col] + [
-                x for x in ("phone", "category", "lead_stage", "district", "source", "assigned_salesperson")
-                if x in bc and x != name_col
-            ]
+            fields = [name_col] + [x for x in ("phone", "category", "lead_stage", "district", "source", "assigned_salesperson") if x in bc and x != name_col]
             sql = "SELECT " + ", ".join(f'"{x}"' for x in fields) + " FROM leads"
             if "id" in bc:
                 sql += " ORDER BY id DESC"
-            recent = [dict(r) for r in con.execute(sql + " LIMIT 10")]
+            recent = [dict(r) for r in con.execute(sql + " LIMIT 10").fetchall()]
 
         workload = {}
         for table, fields in (("leads", bc), ("residential_leads", rc)):
             if "assigned_salesperson" in fields:
                 for r in con.execute(
-                    f'''SELECT TRIM(assigned_salesperson) AS person, COUNT(*) AS total
-                        FROM "{table}" WHERE assigned_salesperson IS NOT NULL
-                        AND TRIM(assigned_salesperson) != '' GROUP BY TRIM(assigned_salesperson)'''
-                ):
+                    f'''SELECT TRIM(assigned_salesperson) AS person, COUNT(*) AS total FROM "{table}" WHERE assigned_salesperson IS NOT NULL AND TRIM(assigned_salesperson) != '' GROUP BY TRIM(assigned_salesperson)'''
+                ).fetchall():
                     workload[r["person"]] = workload.get(r["person"], 0) + r["total"]
 
         return {
@@ -139,8 +114,7 @@ def load_data():
             "segments": grouped("leads", "lead_segment", 10),
             "direct_solar": direct_solar, "identified_solar": identified_solar,
             "recent": recent,
-            "workload": [{"Salesperson": k, "Assigned Leads": v}
-                         for k, v in sorted(workload.items(), key=lambda x: x[1], reverse=True)]
+            "workload": [{"Salesperson": k, "Assigned Leads": v} for k, v in sorted(workload.items(), key=lambda x: x[1], reverse=True)]
         }
     finally:
         con.close()

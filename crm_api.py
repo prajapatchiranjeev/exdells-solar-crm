@@ -1,6 +1,5 @@
 ﻿import os
 import hmac
-import sqlite3
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -20,45 +19,8 @@ def utc_now():
 
 
 def ensure_integration_schema():
+    # Supabase schema and integration_events table are already migrated.
     initialize()
-
-    additions = {
-        "leads": {
-            "external_id": "TEXT",
-            "email": "TEXT",
-            "contact_consent": "INTEGER NOT NULL DEFAULT 0",
-            "consent_note": "TEXT",
-        },
-        "residential_leads": {
-            "external_id": "TEXT",
-            "email": "TEXT",
-        },
-    }
-
-    with connect() as con:
-        for table, columns in additions.items():
-            existing = {
-                row["name"]
-                for row in con.execute(f"PRAGMA table_info({table})")
-            }
-            for column, definition in columns.items():
-                if column not in existing:
-                    con.execute(
-                        f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
-                    )
-
-        con.execute("""
-            CREATE UNIQUE INDEX IF NOT EXISTS
-            idx_residential_external_id
-            ON residential_leads(external_id)
-            WHERE external_id IS NOT NULL
-        """)
-        con.execute("""
-            CREATE UNIQUE INDEX IF NOT EXISTS
-            idx_business_external_id
-            ON leads(external_id)
-            WHERE external_id IS NOT NULL
-        """)
 
 
 @app.on_event("startup")
@@ -168,7 +130,7 @@ def receive_website_lead(
                     consent_note, stage, priority_score, priority, notes, created_at, updated_at,
                     external_id, email
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'New', ?, ?, ?, ?, ?, ?, ?)
-            """, (
+            """ + " RETURNING id", (
                 lead.name, lead.phone, lead.city, lead.city,
                 lead.monthly_bill or 0, lead.capacity,
                 lead.property_type, lead.roof_status,
@@ -193,7 +155,7 @@ def receive_website_lead(
                     ?, 'Phone Available', 'New', ?, ?, 'Direct Solar Customers',
                     ?, ?, 1, 'Website contact consent recorded'
                 )
-            """, (
+            """ + " RETURNING id", (
                 lead.name,
                 lead.name,
                 lead.phone,
@@ -214,7 +176,7 @@ def receive_website_lead(
             "ok": True,
             "duplicate": False,
             "crm_table": target,
-            "crm_lead_id": cur.lastrowid,
+            "crm_lead_id": cur.fetchone()["id"],
         }
 
 class IntegrationEvent(BaseModel):
@@ -238,30 +200,13 @@ def log_integration_event(
     authorize(authorization)
 
     with connect() as con:
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS integration_events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                status TEXT NOT NULL,
-                external_id TEXT,
-                crm_response TEXT,
-                error_message TEXT,
-                reason TEXT,
-                crm_lead_id INTEGER,
-                crm_table TEXT,
-                processed_at TEXT,
-                failed_at TEXT,
-                rejected_at TEXT,
-                created_at TEXT NOT NULL
-            )
-        """)
-
         cur = con.execute("""
             INSERT INTO integration_events (
                 status, external_id, crm_response, error_message,
                 reason, crm_lead_id, crm_table, processed_at,
                 failed_at, rejected_at, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
+        """ + " RETURNING id", (
             event.status,
             event.external_id or None,
             event.crm_response or None,
@@ -277,7 +222,7 @@ def log_integration_event(
 
         return {
             "ok": True,
-            "event_id": cur.lastrowid,
+            "event_id": cur.fetchone()["id"],
             "status": event.status,
         }
 

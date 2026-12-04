@@ -1,7 +1,6 @@
-import sqlite3
-from datetime import datetime, timezone
+﻿from datetime import datetime, timezone
 
-from config import DB_PATH, DATA_DIR
+from database.pg_compat import connect
 from scraper.normalize import normalize_indian_phone
 
 FIELDS = [
@@ -11,68 +10,15 @@ FIELDS = [
     "source_id", "raw_json"
 ]
 
-NEW_COLUMNS = {
-    "phones": "TEXT",
-    "emails": "TEXT",
-    "contact_person": "TEXT",
-    "website": "TEXT",
-    "latitude": "REAL",
-    "longitude": "REAL",
-}
-
-
-def connect():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(DB_PATH, timeout=30)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA journal_mode=WAL")
-    return con
-
 
 def initialize():
-    with connect() as con:
-        con.executescript("""
-        CREATE TABLE IF NOT EXISTS leads (
-          id INTEGER PRIMARY KEY,
-          business_name TEXT,
-          owner_name TEXT,
-          phone TEXT,
-          category TEXT NOT NULL,
-          address TEXT,
-          locality TEXT,
-          district TEXT,
-          source TEXT NOT NULL,
-          source_url TEXT,
-          source_id TEXT UNIQUE,
-          raw_json TEXT,
-          collected_at TEXT NOT NULL,
-          status TEXT NOT NULL,
-          lead_stage TEXT NOT NULL DEFAULT 'New',
-          notes TEXT NOT NULL DEFAULT '',
-          duplicate_of INTEGER REFERENCES leads(id),
-          UNIQUE(phone, business_name, locality)
-        );
-        """)
+    # Supabase schema already migrated. Do not run SQLite DDL here.
+    return None
 
-        existing = {
-            row["name"]
-            for row in con.execute("PRAGMA table_info(leads)")
-        }
 
-        for column, definition in NEW_COLUMNS.items():
-            if column not in existing:
-                con.execute(
-                    f"ALTER TABLE leads ADD COLUMN {column} {definition}"
-                )
-
-        con.executescript("""
-        CREATE INDEX IF NOT EXISTS idx_leads_phone ON leads(phone);
-        CREATE INDEX IF NOT EXISTS idx_leads_category ON leads(category);
-        CREATE INDEX IF NOT EXISTS idx_leads_locality ON leads(locality);
-        CREATE INDEX IF NOT EXISTS idx_leads_source ON leads(source);
-        """)
-
-    initialize_residential()
+def initialize_residential():
+    # Supabase schema already migrated.
+    return None
 
 
 def upsert_records(records):
@@ -88,22 +34,17 @@ def upsert_records(records):
                 continue
 
             item["business_name"] = name
-            # Accept only records with a valid Indian mobile number.
-            # Fall back to the phones field when the primary phone is empty.
             item["phone"] = normalize_indian_phone(
                 item.get("phone") or item.get("phones")
             )
 
-            # Skip invalid/missing numbers BEFORE duplicate lookup or update.
             if not item["phone"]:
                 continue
 
             if not item.get("phones"):
                 item["phones"] = item["phone"]
 
-            item["status"] = (
-                "Phone Available" if item["phone"] else "Phone Missing"
-            )
+            item["status"] = "Phone Available"
             item["collected_at"] = now
 
             existing = None
@@ -116,163 +57,119 @@ def upsert_records(records):
 
             if not existing:
                 existing = con.execute(
-                    """SELECT id FROM leads
-                       WHERE business_name=? COLLATE NOCASE
-                       AND COALESCE(locality, '')=? COLLATE NOCASE
-                       LIMIT 1""",
-                    (
-                        name,
-                        str(item.get("locality") or "").strip()
-                    )
+                    """
+                    SELECT id FROM leads
+                    WHERE LOWER(business_name)=LOWER(?)
+                    AND LOWER(COALESCE(locality,''))=LOWER(?)
+                    LIMIT 1
+                    """,
+                    (name, str(item.get("locality") or "").strip())
                 ).fetchone()
 
             if existing:
                 con.execute(
-                    """UPDATE leads SET
-                       phone=COALESCE(phone, ?),
-                       phones=COALESCE(phones, ?),
-                       emails=COALESCE(emails, ?),
-                       website=COALESCE(website, ?),
-                       contact_person=COALESCE(contact_person, ?),
-                       address=COALESCE(address, ?),
-                       source_url=COALESCE(source_url, ?),
-                       collected_at=?
-                       WHERE id=?""",
+                    """
+                    UPDATE leads SET
+                        phone=COALESCE(phone, ?),
+                        phones=COALESCE(phones, ?),
+                        emails=COALESCE(emails, ?),
+                        website=COALESCE(website, ?),
+                        contact_person=COALESCE(contact_person, ?),
+                        address=COALESCE(address, ?),
+                        source_url=COALESCE(source_url, ?),
+                        collected_at=?
+                    WHERE id=?
+                    """,
                     (
-                        item.get("phone"), item.get("phones"),
-                        item.get("emails"), item.get("website"),
-                        item.get("contact_person"), item.get("address"),
-                        item.get("source_url"), now, existing["id"]
+                        item["phone"], item["phones"],
+                        item["emails"], item["website"],
+                        item["contact_person"], item["address"],
+                        item["source_url"], now, existing["id"]
                     )
                 )
                 continue
 
             columns = list(item.keys()) + ["collected_at", "status"]
             values = [item[key] for key in item] + [now, item["status"]]
+            placeholders = ",".join("?" for _ in columns)
 
-            try:
-                con.execute(
-                    f"""INSERT INTO leads ({','.join(columns)})
-                    VALUES ({','.join('?' for _ in columns)})""",
-                    values
-                )
+            row = con.execute(
+                f"""
+                INSERT INTO leads ({','.join(columns)})
+                VALUES ({placeholders})
+                ON CONFLICT DO NOTHING
+                RETURNING id
+                """,
+                values
+            ).fetchone()
+
+            if row:
                 added += 1
-            except sqlite3.IntegrityError:
-                continue
 
     return added
 
 
-def list_leads(categories=None, localities=None, statuses=None, stages=None, search=""):
-    sql, args, clauses = "SELECT * FROM leads", [], []
+def list_leads(categories=None, localities=None, statuses=None,
+               stages=None, search=""):
+    sql = "SELECT * FROM leads"
+    args = []
+    clauses = []
 
     for col, values in (
-        ("category", categories), ("locality", localities),
-        ("status", statuses), ("lead_stage", stages)
+        ("category", categories),
+        ("locality", localities),
+        ("status", statuses),
+        ("lead_stage", stages)
     ):
         if values:
-            clauses.append(f"{col} IN ({','.join('?' for _ in values)})")
+            clauses.append(
+                f"{col} IN ({','.join('?' for _ in values)})"
+            )
             args.extend(values)
 
     if search:
         clauses.append(
-            "(business_name LIKE ? OR phone LIKE ? OR phones LIKE ? "
-            "OR emails LIKE ? OR address LIKE ?)"
+            """
+            (business_name ILIKE ? OR phone ILIKE ? OR phones ILIKE ?
+             OR emails ILIKE ? OR address ILIKE ?)
+            """
         )
         args.extend([f"%{search}%"] * 5)
 
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
 
-    sql += " ORDER BY collected_at DESC, business_name COLLATE NOCASE"
+    sql += " ORDER BY collected_at DESC, LOWER(business_name)"
 
     with connect() as con:
-        return [dict(row) for row in con.execute(sql, args).fetchall()]
+        return [
+            dict(row) for row in con.execute(sql, args).fetchall()
+        ]
 
 
 def localities():
     with connect() as con:
         return [
             row[0] for row in con.execute(
-                "SELECT DISTINCT locality FROM leads "
-                "WHERE locality IS NOT NULL AND locality!='' ORDER BY locality"
-            )
+                """
+                SELECT DISTINCT locality FROM leads
+                WHERE locality IS NOT NULL AND locality!=''
+                ORDER BY locality
+                """
+            ).fetchall()
         ]
 
 
 def update_lead(lead_id, status, stage, notes):
     with connect() as con:
         con.execute(
-            "UPDATE leads SET status=?, lead_stage=?, notes=? WHERE id=?",
+            """
+            UPDATE leads
+            SET status=?, lead_stage=?, notes=?
+            WHERE id=?
+            """,
             (status, stage, notes, lead_id)
         )
-
-
-# ---------------- RESIDENTIAL SOLAR LEADS ----------------
-
-def initialize_residential():
-    with connect() as con:
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS residential_leads (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                customer_name TEXT NOT NULL,
-                phone TEXT NOT NULL,
-                alternate_phone TEXT DEFAULT '',
-                locality TEXT DEFAULT '',
-                district TEXT DEFAULT '',
-                pincode TEXT DEFAULT '',
-                monthly_bill REAL DEFAULT 0,
-                monthly_units REAL DEFAULT 0,
-                required_kw TEXT DEFAULT '',
-                property_type TEXT DEFAULT '',
-                roof_status TEXT DEFAULT '',
-                electricity_consumer_name TEXT DEFAULT '',
-                source TEXT DEFAULT '',
-                source_campaign TEXT DEFAULT '',
-                consent_to_contact INTEGER NOT NULL DEFAULT 0,
-                consent_note TEXT DEFAULT '',
-                stage TEXT NOT NULL DEFAULT 'New',
-                next_followup TEXT DEFAULT '',
-                site_survey_date TEXT DEFAULT '',
-                quotation_amount REAL DEFAULT 0,
-                priority_score INTEGER DEFAULT 0,
-                priority TEXT DEFAULT 'Low',
-                notes TEXT DEFAULT '',
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                UNIQUE(phone, locality)
-            )
-        """)
-
-        existing = {
-            row["name"]
-            for row in con.execute("PRAGMA table_info(residential_leads)")
-        }
-
-        missing_columns = {
-            "monthly_units": "REAL DEFAULT 0",
-            "priority_score": "INTEGER DEFAULT 0",
-            "priority": "TEXT DEFAULT 'Low'",
-        }
-
-        for column, definition in missing_columns.items():
-            if column not in existing:
-                con.execute(
-                    f"ALTER TABLE residential_leads ADD COLUMN {column} {definition}"
-                )
-
-        con.execute("""
-            CREATE INDEX IF NOT EXISTS idx_residential_phone
-            ON residential_leads(phone)
-        """)
-        con.execute("""
-            CREATE INDEX IF NOT EXISTS idx_residential_district
-            ON residential_leads(district)
-        """)
-        con.execute("""
-            CREATE INDEX IF NOT EXISTS idx_residential_priority
-            ON residential_leads(priority)
-        """)
 
 
 def calculate_residential_priority(monthly_bill, roof_status, property_type):
@@ -291,25 +188,32 @@ def calculate_residential_priority(monthly_bill, roof_status, property_type):
     roof = str(roof_status or "").strip().casefold()
     if roof in ("available", "own usable roof"):
         score += 25
-    elif roof in ("needs verification", "not checked",
-                  "shared roof / permission needed"):
+    elif roof in (
+        "needs verification", "not checked",
+        "shared roof / permission needed"
+    ):
         score += 10
 
     prop = str(property_type or "").strip().casefold()
-    if prop in ("independent house", "villa", "owned", "family-owned"):
+    if prop in (
+        "independent house", "villa", "owned", "family-owned"
+    ):
         score += 25
-    elif prop in ("owned floor",):
+    elif prop == "owned floor":
         score += 15
 
-    priority = "High" if score >= 70 else "Medium" if score >= 40 else "Low"
+    priority = (
+        "High" if score >= 70
+        else "Medium" if score >= 40
+        else "Low"
+    )
     return score, priority
 
 
 def save_residential_lead(record):
-    from scraper.normalize import normalize_indian_phone
-
     name = str(record.get("customer_name") or "").strip()
     phone = normalize_indian_phone(record.get("phone"))
+    locality = record.get("locality") or ""
 
     if not name:
         raise ValueError("Customer name is required.")
@@ -342,16 +246,13 @@ def save_residential_lead(record):
 
     values = [
         name, phone, record.get("alternate_phone", ""),
-        record.get("locality", ""), record.get("district", ""),
-        record.get("pincode", ""), bill,
-        float(record.get("monthly_units") or 0),
-        str(record.get("required_kw") or ""),
-        property_type, roof,
+        locality, record.get("district", ""), record.get("pincode", ""),
+        bill, float(record.get("monthly_units") or 0),
+        str(record.get("required_kw") or ""), property_type, roof,
         record.get("electricity_consumer_name", ""),
         record.get("source", "Website Enquiry"),
-        record.get("source_campaign", ""),
-        1, record.get("consent_note", ""),
-        record.get("stage", "New"),
+        record.get("source_campaign", ""), 1,
+        record.get("consent_note", ""), record.get("stage", "New"),
         record.get("next_followup", ""),
         record.get("site_survey_date", ""),
         float(record.get("quotation_amount") or 0),
@@ -360,35 +261,62 @@ def save_residential_lead(record):
 
     with connect() as con:
         existing = con.execute(
-            "SELECT id FROM residential_leads WHERE phone=? AND locality=?",
-            (phone, record.get("locality", ""))
+            """
+            SELECT id FROM residential_leads
+            WHERE phone=? AND locality=?
+            ORDER BY id LIMIT 1
+            """,
+            (phone, locality)
         ).fetchone()
 
         if existing:
             return existing["id"], False
 
-        cur = con.execute(
-            f"INSERT INTO residential_leads ({','.join(fields)}) "
-            f"VALUES ({','.join('?' for _ in fields)})",
+        placeholders = ",".join("?" for _ in fields)
+        row = con.execute(
+            f"""
+            INSERT INTO residential_leads ({','.join(fields)})
+            VALUES ({placeholders})
+            RETURNING id
+            """,
             values
-        )
-        return cur.lastrowid, True
+        ).fetchone()
+
+        if not row:
+            existing = con.execute(
+                """
+                SELECT id FROM residential_leads
+                WHERE phone=? AND locality=?
+                ORDER BY id LIMIT 1
+                """,
+                (phone, locality)
+            ).fetchone()
+            if existing:
+                return existing["id"], False
+            raise RuntimeError("Residential lead insert failed.")
+
+        return row["id"], True
 
 
-def list_residential_leads(district=None, priority=None, stage=None, search=""):
+def list_residential_leads(district=None, priority=None,
+                           stage=None, search=""):
     sql = "SELECT * FROM residential_leads"
     clauses = []
     args = []
 
     for column, value in (
-        ("district", district), ("priority", priority), ("stage", stage)
+        ("district", district),
+        ("priority", priority),
+        ("stage", stage)
     ):
         if value:
             clauses.append(f"{column}=?")
             args.append(value)
 
     if search:
-        clauses.append("(customer_name LIKE ? OR phone LIKE ? OR locality LIKE ?)")
+        clauses.append(
+            "(customer_name ILIKE ? OR phone ILIKE ? OR locality ILIKE ?)"
+        )
         args.extend([f"%{search}%"] * 3)
 
     if clauses:
@@ -397,4 +325,6 @@ def list_residential_leads(district=None, priority=None, stage=None, search=""):
     sql += " ORDER BY priority_score DESC, created_at DESC"
 
     with connect() as con:
-        return [dict(row) for row in con.execute(sql, args).fetchall()]
+        return [
+            dict(row) for row in con.execute(sql, args).fetchall()
+        ]

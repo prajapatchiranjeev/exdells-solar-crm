@@ -1,5 +1,4 @@
 import streamlit as st
-import sqlite3
 from pathlib import Path
 import sys
 
@@ -7,7 +6,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import config
+from database.pg_compat import connect
+
 from integrations.team_messaging import (
     textbee_status,
     normalize_indian_mobile,
@@ -28,12 +28,6 @@ try:
 except ImportError:
     pass
 
-db_path = Path(config.DB_PATH)
-if not db_path.is_absolute():
-    db_path = ROOT / db_path
-
-def connect():
-    return sqlite3.connect(str(db_path), timeout=15)
 
 def get_members():
     con = connect()

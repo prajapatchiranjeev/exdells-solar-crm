@@ -1,36 +1,10 @@
-﻿import sqlite3
-from datetime import datetime, timezone
+﻿from datetime import datetime, timezone
 
-from config import DB_PATH, DATA_DIR
-
-
-def connect():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(DB_PATH, timeout=30)
-    con.row_factory = sqlite3.Row
-    return con
+from database.pg_compat import connect
 
 
 def initialize_notifications():
-    with connect() as con:
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS notifications (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                recipient_name TEXT NOT NULL,
-                recipient_role TEXT NOT NULL,
-                title TEXT NOT NULL,
-                message TEXT NOT NULL,
-                lead_table TEXT,
-                lead_id INTEGER,
-                is_read INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL
-            )
-        """)
-        con.execute("""
-            CREATE INDEX IF NOT EXISTS idx_notifications_recipient
-            ON notifications(recipient_name, recipient_role, is_read)
-        """)
-
+    pass
 
 def create_assignment_notification(
     recipient_name,

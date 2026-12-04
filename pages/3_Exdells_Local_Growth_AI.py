@@ -21,8 +21,7 @@ from ai.gbp_api import (
 from ai.streamlit_google_auth import render_google_connection
 from ai.ollama_client import generate_review_reply
 
-from config import DB_PATH
-import sqlite3
+from database.pg_compat import connect
 from utils.ui import apply_branding
 
 st.set_page_config(
@@ -47,47 +46,12 @@ LOCATION_OPTIONS = {
 
 
 def initialize_growth_ai():
-    with sqlite3.connect(DB_PATH) as con:
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS growth_ai_activity (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                module TEXT NOT NULL,
-                title TEXT NOT NULL,
-                content TEXT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'Draft',
-                created_at TEXT NOT NULL
-            )
-        """)
-
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS gbp_post_queue (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                location_name TEXT NOT NULL,
-                location_id TEXT NOT NULL,
-                campaign TEXT NOT NULL,
-                content TEXT NOT NULL,
-                content_hash TEXT NOT NULL,
-                scheduled_time TEXT,
-                status TEXT NOT NULL DEFAULT 'PENDING_REVIEW',
-                policy_flags TEXT,
-                approved_by TEXT,
-                approved_at TEXT,
-                google_post_name TEXT,
-                google_post_state TEXT,
-                error_message TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-        """)
-
-        con.execute("""
-            CREATE INDEX IF NOT EXISTS idx_gbp_post_queue_status
-            ON gbp_post_queue(status)
-        """)
+    # Supabase tables are already migrated; no runtime DDL required.
+    pass
 
 
 def save_activity(module, title, content, status="Draft"):
-    with sqlite3.connect(DB_PATH) as con:
+    with connect() as con:
         con.execute("""
             INSERT INTO growth_ai_activity
             (module, title, content, status, created_at)
@@ -171,7 +135,7 @@ def save_gbp_post_to_queue(
 
     now = datetime.now(ZoneInfo("Asia/Kolkata")).isoformat()
 
-    with sqlite3.connect(DB_PATH) as con:
+    with connect() as con:
         existing = con.execute(
             """
             SELECT id FROM gbp_post_queue
@@ -194,7 +158,7 @@ def save_gbp_post_to_queue(
             else "PENDING_APPROVAL"
         )
 
-        con.execute(
+        cur = con.execute(
             """
             INSERT INTO gbp_post_queue (
                 location_name,
@@ -208,7 +172,7 @@ def save_gbp_post_to_queue(
                 updated_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
+            """ + " RETURNING id",
             (
                 location_name,
                 location_id,
@@ -222,9 +186,7 @@ def save_gbp_post_to_queue(
             ),
         )
 
-        return con.execute(
-            "SELECT last_insert_rowid()"
-        ).fetchone()[0]
+        return cur.fetchone()["id"]
 
 
 
@@ -898,7 +860,7 @@ if "gbp_post_editor" in st.session_state:
 st.divider()
 st.subheader("GBP Human Approval Queue")
 
-with sqlite3.connect(DB_PATH) as con:
+with connect() as con:
     queue_rows = con.execute(
         """
         SELECT
@@ -1022,7 +984,7 @@ else:
                         ZoneInfo("Asia/Kolkata")
                     ).isoformat()
 
-                    with sqlite3.connect(DB_PATH) as con:
+                    with connect() as con:
                         con.execute(
                             """
                             UPDATE gbp_post_queue
@@ -1057,7 +1019,7 @@ else:
                     ZoneInfo("Asia/Kolkata")
                 ).isoformat()
 
-                with sqlite3.connect(DB_PATH) as con:
+                with connect() as con:
                     con.execute(
                         """
                         UPDATE gbp_post_queue
@@ -1129,7 +1091,7 @@ else:
 
                 now = current_kolkata.isoformat()
 
-                with sqlite3.connect(DB_PATH) as con:
+                with connect() as con:
                     cursor = con.execute(
                         """
                         UPDATE gbp_post_queue
@@ -1173,7 +1135,7 @@ else:
 
                         now = datetime.now(kolkata).isoformat()
 
-                        with sqlite3.connect(DB_PATH) as con:
+                        with connect() as con:
                             con.execute(
                                 """
                                 UPDATE gbp_post_queue
@@ -1201,7 +1163,7 @@ else:
                     except Exception as exc:
                         now = datetime.now(kolkata).isoformat()
 
-                        with sqlite3.connect(DB_PATH) as con:
+                        with connect() as con:
                             con.execute(
                                 """
                                 UPDATE gbp_post_queue
@@ -1276,7 +1238,7 @@ else:
                     else:
                         now = datetime.now(kolkata).isoformat()
 
-                        with sqlite3.connect(DB_PATH) as con:
+                        with connect() as con:
                             cursor = con.execute(
                                 """
                                 UPDATE gbp_post_queue
@@ -1427,7 +1389,7 @@ st.divider()
 st.divider()
 st.header("Saved Google Business Profile Posts")
 
-with sqlite3.connect(DB_PATH) as con:
+with connect() as con:
     saved_posts = con.execute("""
         SELECT id, title, content, status, created_at
         FROM growth_ai_activity
@@ -1459,7 +1421,7 @@ st.divider()
 
 st.header("Saved Review Drafts")
 
-with sqlite3.connect(DB_PATH) as con:
+with connect() as con:
     logs = con.execute("""
         SELECT id, title, content, status, created_at
         FROM growth_ai_activity
