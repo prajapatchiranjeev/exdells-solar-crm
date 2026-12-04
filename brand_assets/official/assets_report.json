@@ -1,0 +1,92 @@
+[
+  {
+    "file": "brand_assets\\official\\website_preview.webp",
+    "url": "https://www.exdells.com/images/exdells-solar-banner-daylight.webp",
+    "format": "WEBP",
+    "dimensions": [
+      1672,
+      941
+    ],
+    "alt_or_label": "website_preview"
+  },
+  {
+    "file": "brand_assets\\official\\image_01_.webp",
+    "url": "https://www.exdells.com/_next/image?url=%2Fimages%2Fexdells-solar-banner-daylight.webp&w=3840&q=75",
+    "format": "WEBP",
+    "dimensions": [
+      1672,
+      941
+    ],
+    "alt_or_label": "image_01_"
+  },
+  {
+    "file": "brand_assets\\official\\image_02_.webp",
+    "url": "https://www.exdells.com/_next/image?url=%2Fimages%2Fexdells-residential-rooftop.webp&w=3840&q=75",
+    "format": "WEBP",
+    "dimensions": [
+      1672,
+      941
+    ],
+    "alt_or_label": "image_02_"
+  },
+  {
+    "file": "brand_assets\\official\\image_03_.jpg",
+    "url": "https://www.exdells.com/_next/image?url=%2Fimages%2Fexdells-housing-society-solar.webp&w=3840&q=75",
+    "format": "JPEG",
+    "dimensions": [
+      1536,
+      1024
+    ],
+    "alt_or_label": "image_03_"
+  },
+  {
+    "file": "brand_assets\\official\\image_04_Rooftop_solar_panels_inst.jpg",
+    "url": "https://www.exdells.com/_next/image?url=%2Fimages%2Fexdells-installation-3.jpg&w=3840&q=75",
+    "format": "JPEG",
+    "dimensions": [
+      1080,
+      1440
+    ],
+    "alt_or_label": "image_04_Rooftop solar panels inst"
+  },
+  {
+    "file": "brand_assets\\official\\image_05_Raised_rooftop_solar_stru.jpg",
+    "url": "https://www.exdells.com/_next/image?url=%2Fimages%2Fexdells-installation-1.jpg&w=3840&q=75",
+    "format": "JPEG",
+    "dimensions": [
+      1080,
+      810
+    ],
+    "alt_or_label": "image_05_Raised rooftop solar stru"
+  },
+  {
+    "file": "brand_assets\\official\\image_06_Rooftop_solar_canopy_inst.jpg",
+    "url": "https://www.exdells.com/_next/image?url=%2Fimages%2Fexdells-installation-2.jpg&w=3840&q=75",
+    "format": "JPEG",
+    "dimensions": [
+      1080,
+      810
+    ],
+    "alt_or_label": "image_06_Rooftop solar canopy inst"
+  },
+  {
+    "file": "brand_assets\\official\\image_07_Solar_panels_mounted_abov.jpg",
+    "url": "https://www.exdells.com/_next/image?url=%2Fimages%2Fexdells-installation-4.jpg&w=3840&q=75",
+    "format": "JPEG",
+    "dimensions": [
+      1080,
+      1350
+    ],
+    "alt_or_label": "image_07_Solar panels mounted abov"
+  },
+  {
+    "file": "brand_assets\\official\\image_08_Rooftop_solar_installatio.jpg",
+    "url": "https://www.exdells.com/_next/image?url=%2Fimages%2Fexdells-installation-5.jpg&w=3840&q=75",
+    "format": "JPEG",
+    "dimensions": [
+      1080,
+      1350
+    ],
+    "alt_or_label": "image_08_Rooftop solar installatio"
+  }
+]

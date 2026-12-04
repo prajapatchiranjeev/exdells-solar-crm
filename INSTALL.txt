@@ -1,0 +1,18 @@
+EXDELLS RESIDENTIAL SOLAR CRM - INSTALL
+
+1. Extract this ZIP into the root of your existing project folder:
+   Exdells Lead Scraper
+
+2. Allow Windows to merge the `database` and `pages` folders.
+   This adds database/residential_db.py and pages/2_Residential_Solar_CRM.py.
+
+3. Do not replace app.py, config.py, or database/leads.sqlite3.
+
+4. From PowerShell in the project folder run:
+   python -m compileall -q database\residential_db.py pages\2_Residential_Solar_CRM.py
+   python -m streamlit run app.py
+
+5. In Streamlit's left navigation choose "Residential Solar CRM".
+
+The CRM uses the existing SQLite file but creates a separate `residential_leads` table.
+It does not alter or delete existing business leads.

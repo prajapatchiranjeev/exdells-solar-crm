@@ -1,0 +1,1127 @@
+
+import io
+import json
+import sqlite3
+from pathlib import Path
+from datetime import datetime, date
+from xml.sax.saxutils import escape
+
+import pandas as pd
+import streamlit as st
+
+from database.db import connect
+from config import DB_PATH
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_LEFT, TA_RIGHT, TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (
+    SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle,
+    PageBreak, Flowable, Image as PDFImage, KeepTogether
+)
+
+
+# Embedded Unicode font family: supports the Indian Rupee symbol in generated PDFs.
+EXDELLS_FONT = "ExdellsUnicode"
+EXDELLS_FONT_BOLD = "ExdellsUnicode-Bold"
+pdfmetrics.registerFont(TTFont(EXDELLS_FONT, r"C:\Windows\Fonts\segoeui.ttf"))
+pdfmetrics.registerFont(TTFont(EXDELLS_FONT_BOLD, r"C:\Windows\Fonts\segoeuib.ttf"))
+pdfmetrics.registerFontFamily(
+    EXDELLS_FONT,
+    normal=EXDELLS_FONT,
+    bold=EXDELLS_FONT_BOLD,
+    italic=EXDELLS_FONT,
+    boldItalic=EXDELLS_FONT_BOLD
+)
+
+
+
+
+class ExdellsTrustImpactPanel(Flowable):
+    def __init__(self):
+        super().__init__()
+        self.width = 176 * mm
+        self.height = 42 * mm
+
+    def wrap(self, availWidth, availHeight):
+        self.width = min(availWidth, 176 * mm)
+        return self.width, self.height
+
+    def draw(self):
+        import math
+
+        c = self.canv
+        w, h = self.width, self.height
+        gold = colors.HexColor("#D1AD5A")
+        dark = colors.HexColor("#171717")
+        white = colors.white
+        muted = colors.HexColor("#D7D7D7")
+
+        # Premium outer panel
+        c.setFillColor(dark)
+        c.roundRect(0, 0, w, h, 3 * mm, fill=1, stroke=0)
+        c.setStrokeColor(gold)
+        c.setLineWidth(0.8)
+        c.roundRect(0, 0, w, h, 3 * mm, fill=0, stroke=1)
+
+        # Left impact block
+        left_w = 62 * mm
+        c.setFillColor(gold)
+        c.roundRect(0, 0, left_w, h, 3 * mm, fill=1, stroke=0)
+        c.rect(left_w - 3 * mm, 0, 3 * mm, h, fill=1, stroke=0)
+
+        # Solar sun emblem
+        sx, sy = 12 * mm, 31 * mm
+        c.setStrokeColor(dark)
+        c.setFillColor(dark)
+        c.setLineWidth(1.1)
+        c.circle(sx, sy, 2.4 * mm, fill=1, stroke=0)
+        for angle in range(0, 360, 45):
+            rad = math.radians(angle)
+            c.line(
+                sx + math.cos(rad) * 3.5 * mm,
+                sy + math.sin(rad) * 3.5 * mm,
+                sx + math.cos(rad) * 5.2 * mm,
+                sy + math.sin(rad) * 5.2 * mm
+            )
+
+        c.setFont(EXDELLS_FONT_BOLD, 25)
+        c.drawString(22 * mm, 22 * mm, "500+")
+
+        c.setFont(EXDELLS_FONT_BOLD, 7.2)
+        c.drawString(7 * mm, 11 * mm, "SOLAR INSTALLATIONS")
+
+        c.setStrokeColor(dark)
+        c.setLineWidth(0.5)
+        c.line(7 * mm, 8 * mm, 54 * mm, 8 * mm)
+
+        c.setFont(EXDELLS_FONT, 6.2)
+        c.drawString(7 * mm, 4 * mm, "CLEAN ENERGY. REAL IMPACT.")
+
+        # Right customer review section
+        x = 72 * mm
+
+        c.setFillColor(gold)
+        c.setFont(EXDELLS_FONT_BOLD, 8)
+        c.drawString(x, 33 * mm, "CUSTOMER TRUST & RECOGNITION")
+
+        c.setFillColor(white)
+        c.setFont(EXDELLS_FONT_BOLD, 23)
+        c.drawString(x, 12 * mm, "4.9+")
+
+        c.setFillColor(muted)
+        c.setFont(EXDELLS_FONT_BOLD, 7)
+        c.drawString(x + 23 * mm, 23 * mm, "GOOGLE CUSTOMER RATING")
+
+        # Five vector stars: no unsupported font glyphs
+        star_y = 16 * mm
+        star_x = x + 24 * mm
+        star_size = 2.2 * mm
+        for i in range(5):
+            cx = star_x + i * 5.2 * mm
+            cy = star_y
+            path = c.beginPath()
+            for j in range(10):
+                angle = math.radians(90 + j * 36)
+                radius = star_size if j % 2 == 0 else star_size * 0.43
+                px = cx + math.cos(angle) * radius
+                py = cy + math.sin(angle) * radius
+                if j == 0:
+                    path.moveTo(px, py)
+                else:
+                    path.lineTo(px, py)
+            path.close()
+            c.setFillColor(gold)
+            c.drawPath(path, fill=1, stroke=0)
+
+        c.setFillColor(white)
+        c.setFont(EXDELLS_FONT, 7)
+        c.drawString(x, 6 * mm, "Explore our customer feedback and business profile")
+
+        c.setFillColor(gold)
+        c.setFont(EXDELLS_FONT_BOLD, 7)
+        c.drawRightString(w - 6 * mm, 6 * mm, "VIEW ON GOOGLE  >")
+
+        c.linkURL(
+            "https://www.google.com/search?q=Exdells+India+Private+Limited",
+            (x, 3 * mm, w - 5 * mm, 11 * mm),
+            relative=0,
+            thickness=0
+        )
+
+
+st.set_page_config(page_title="EXDELLS | Quotation Studio", page_icon="??", layout="wide")
+
+from utils.auth import require_auth
+require_auth("7_Quotation_Studio.py")
+
+
+from utils.ui import apply_branding
+apply_branding()
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT_DIR = ROOT / "data" / "quotations"
+ASSET_DIR = ROOT / "brand_assets" / "official"
+OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+GOLD = colors.HexColor("#D1AD5A")
+DARK = colors.HexColor("#111318")
+INK = colors.HexColor("#252832")
+MID = colors.HexColor("#626873")
+PALE = colors.HexColor("#F5F2EA")
+LINE = colors.HexColor("#E5E0D5")
+WHITE = colors.white
+GREEN = colors.HexColor("#477A64")
+
+COMPANY = "EXDELLS INDIA PRIVATE LIMITED"
+REGISTERED = "C-98 Royal City, Kalwar Road, Hathoj, Jaipur - 302012"
+CORPORATE = "2nd Floor, Garima Tower, Niwaru Road, Jaipur"
+EMAIL = "info@exdells.com"
+PHONE = "0141-4513950 | 9694326431"
+WEBSITE = "www.exdells.com"
+GSTIN = "08AAHCE7124K1ZF"
+CIN = "U27400RJ2023PTC089252"
+
+
+def init_quotes():
+    with connect() as con:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS quotations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                quotation_no TEXT NOT NULL UNIQUE,
+                customer_name TEXT NOT NULL,
+                phone TEXT DEFAULT '',
+                total REAL DEFAULT 0,
+                pdf_path TEXT DEFAULT '',
+                data_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        con.execute("""
+            CREATE INDEX IF NOT EXISTS idx_quotations_created
+            ON quotations(created_at)
+        """)
+
+
+def next_quote_number():
+    today = date.today()
+    fy_start = today.year if today.month >= 4 else today.year - 1
+    fy = f"{fy_start}/{str(fy_start + 1)[-2:]}"
+    prefix = f"EXD/{fy}/"
+    with connect() as con:
+        row = con.execute(
+            "SELECT quotation_no FROM quotations WHERE quotation_no LIKE ? ORDER BY id DESC LIMIT 1",
+            (prefix + "%",)
+        ).fetchone()
+    seq = 1
+    if row:
+        try:
+            seq = int(str(row["quotation_no"]).split("/")[-1]) + 1
+        except Exception:
+            pass
+    return f"{prefix}{seq:03d}"
+
+
+def money(value):
+    return "₹{:,.2f}".format(float(value or 0))
+
+
+def pdf_money(value):
+    return "₹{:,.2f}".format(float(value or 0))
+
+
+def esc(value):
+    return escape(str(value if value is not None else "").strip()).replace("\n", "<br/>")
+
+
+def find_hero():
+    candidates = [
+        ASSET_DIR / "exdells-hero-crop.jpg",
+        ASSET_DIR / "exdells-residential-rooftop.webp",
+        ASSET_DIR / "image_03_.jpg",
+        ASSET_DIR / "image_04_Rooftop_solar_panels_inst.jpg",
+        ASSET_DIR / "image_05_Raised_rooftop_solar_stru.jpg",
+        ASSET_DIR / "image_06_Rooftop_solar_canopy_inst.jpg",
+        ASSET_DIR / "website_preview.webp",
+    ]
+    for item in candidates:
+        if item.exists():
+            return item
+    return None
+
+
+class ProjectionChart(Flowable):
+    def __init__(self, years, savings, investment, kind="projection", width=176*mm, height=75*mm):
+        Flowable.__init__(self)
+        self.years = years
+        self.savings = savings
+        self.investment = investment
+        self.kind = kind
+        self.width = width
+        self.height = height
+
+    def draw(self):
+        c = self.canv
+        w, h = self.width, self.height
+        left, right, bottom, top = 18*mm, 5*mm, 12*mm, 10*mm
+        x0, y0 = left, bottom
+        plot_w, plot_h = w-left-right, h-bottom-top
+
+        c.setFillColor(WHITE)
+        c.roundRect(0, 0, w, h, 4*mm, fill=1, stroke=0)
+        c.setStrokeColor(LINE)
+        c.setLineWidth(0.5)
+
+        if self.kind == "monthly":
+            vals = self.savings
+            maxv = max(vals) * 1.18 if vals else 1
+            n = len(vals)
+            bw = plot_w / (n * 1.55)
+            gap = plot_w / n
+            for j in range(5):
+                y = y0 + plot_h*j/4
+                c.line(x0, y, x0+plot_w, y)
+            for i, v in enumerate(vals):
+                bh = plot_h * v / maxv
+                x = x0 + i*gap + (gap-bw)/2
+                c.setFillColor(GOLD if i in (2,3,4,5,6,7) else INK)
+                c.roundRect(x, y0, bw, bh, 1.2*mm, fill=1, stroke=0)
+                c.setFillColor(MID)
+                c.setFont(EXDELLS_FONT, 5.5)
+                c.drawCentredString(x+bw/2, y0+bh+1.2*mm, f"{v:,.0f}")
+                c.setFont(EXDELLS_FONT, 6.5)
+                c.drawCentredString(x+bw/2, y0-5*mm, self.years[i][:3])
+            c.setFillColor(MID)
+            c.setFont(EXDELLS_FONT, 7)
+            c.drawString(2*mm, h-5*mm, "ESTIMATED MONTHLY GENERATION (kWh)")
+        else:
+            vals = self.savings
+            maxv = max(max(vals), self.investment, 1) * 1.12
+            for j in range(5):
+                y = y0 + plot_h*j/4
+                c.setStrokeColor(LINE)
+                c.line(x0, y, x0+plot_w, y)
+                c.setFillColor(MID)
+                c.setFont(EXDELLS_FONT, 6.5)
+                c.drawRightString(x0-2*mm, y-2, f"{maxv*j/4/100000:.1f}L")
+            c.setStrokeColor(GOLD)
+            c.setLineWidth(1.4)
+            invest_y = y0 + plot_h*self.investment/maxv
+            c.setDash(3, 2)
+            c.line(x0, invest_y, x0+plot_w, invest_y)
+            c.setDash()
+            c.setStrokeColor(INK)
+            c.setLineWidth(1.8)
+            pts = []
+            for i, v in enumerate(vals):
+                x = x0 + plot_w*i/max(1, len(vals)-1)
+                y = y0 + plot_h*v/maxv
+                pts.append((x, y))
+            for a, b in zip(pts, pts[1:]):
+                c.line(a[0], a[1], b[0], b[1])
+            c.setFillColor(GOLD)
+            for x, y in pts:
+                c.circle(x, y, 1.1*mm, fill=1, stroke=0)
+            shown_years = [1, 5, 10, 15, 20, 25]
+            used_indices = set()
+            for yr in shown_years:
+                idx = yr - 1
+                if idx < len(pts) and idx not in used_indices:
+                    used_indices.add(idx)
+                    c.setFillColor(MID)
+                    c.setFont(EXDELLS_FONT, 6.5)
+                    c.drawCentredString(pts[idx][0], y0-5*mm, f"Year {yr}")
+            c.setFillColor(MID)
+            c.setFont(EXDELLS_FONT, 7)
+            c.drawString(2*mm, h-5*mm, "CUMULATIVE ESTIMATED SAVINGS vs PROJECT COST")
+            c.setStrokeColor(GOLD)
+            c.setDash(3, 2)
+            c.line(w-49*mm, h-5*mm, w-43*mm, h-5*mm)
+            c.setDash()
+            c.setFillColor(MID)
+            c.drawString(w-41*mm, h-7*mm, "Initial cost")
+            c.setStrokeColor(INK)
+            c.line(w-24*mm, h-5*mm, w-18*mm, h-5*mm)
+            c.drawString(w-16*mm, h-7*mm, "Savings")
+
+
+def make_pdf(data, items):
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=A4,
+        rightMargin=17*mm, leftMargin=17*mm,
+        topMargin=16*mm, bottomMargin=16*mm,
+        title=f"EXDELLS Solar Proposal - {data['quotation_no']}",
+        author=COMPANY
+    )
+
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle(name="BrandX", parent=styles["Title"],
+        fontName=EXDELLS_FONT_BOLD, fontSize=25, leading=30,
+        textColor=DARK, spaceAfter=6))
+    styles.add(ParagraphStyle(name="SectionX", parent=styles["Heading2"],
+        fontName=EXDELLS_FONT_BOLD, fontSize=15, leading=20,
+        textColor=DARK, spaceBefore=6, spaceAfter=7))
+    styles.add(ParagraphStyle(name="GoldX", parent=styles["Normal"],
+        fontName=EXDELLS_FONT_BOLD, fontSize=9.2, leading=12.5,
+        textColor=GOLD, spaceAfter=3))
+    styles.add(ParagraphStyle(name="BodyX", parent=styles["BodyText"],
+        fontName=EXDELLS_FONT, fontSize=10, leading=14.5,
+        textColor=INK, spaceAfter=5))
+    styles.add(ParagraphStyle(name="SmallX", parent=styles["BodyText"],
+        fontName=EXDELLS_FONT, fontSize=8.4, leading=11.2,
+        textColor=MID, spaceAfter=2))
+    styles.add(ParagraphStyle(name="WhiteX", parent=styles["Normal"],
+        fontName=EXDELLS_FONT_BOLD, fontSize=8.3, leading=10.5,
+        textColor=WHITE))
+    styles.add(ParagraphStyle(name="MetricX", parent=styles["Normal"],
+        fontName=EXDELLS_FONT_BOLD, fontSize=16, leading=19,
+        textColor=DARK))
+    styles.add(ParagraphStyle(name="MetricLabelX", parent=styles["Normal"],
+        fontName=EXDELLS_FONT_BOLD, fontSize=8.2, leading=10.5,
+        textColor=MID))
+
+    def P(text, style="BodyX"):
+        return Paragraph(str(text), styles[style])
+
+    def section(title):
+        heading = Table([[P(title.upper(), "GoldX")]],
+                        colWidths=[176*mm], hAlign="LEFT")
+        heading.setStyle(TableStyle([
+            ("BACKGROUND", (0,0), (-1,-1), PALE),
+            ("LINEBEFORE", (0,0), (0,-1), 2.2, GOLD),
+            ("LEFTPADDING", (0,0), (-1,-1), 8),
+            ("RIGHTPADDING", (0,0), (-1,-1), 6),
+            ("TOPPADDING", (0,0), (-1,-1), 5),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 5),
+            ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+        ]))
+        return [Spacer(1, 2.5*mm), heading, Spacer(1, 1.2*mm)]
+
+    def make_table(rows, widths, header=True, font=8.2, cell_padding=7):
+        t = Table(rows, colWidths=widths, repeatRows=1 if header else 0, hAlign="LEFT")
+        cmds = [
+            ("VALIGN",(0,0),(-1,-1),"TOP"),
+            ("LEFTPADDING",(0,0),(-1,-1),cell_padding),
+            ("RIGHTPADDING",(0,0),(-1,-1),cell_padding),
+            ("TOPPADDING",(0,0),(-1,-1),5),
+            ("BOTTOMPADDING",(0,0),(-1,-1),5),
+            ("LINEBELOW",(0,0),(-1,-1),0.35,LINE),
+            ("FONTSIZE",(0,0),(-1,-1),font),
+        ]
+        if header:
+            cmds += [
+                ("BACKGROUND",(0,0),(-1,0),DARK),
+                ("TEXTCOLOR",(0,0),(-1,0),WHITE),
+                ("FONTNAME",(0,0),(-1,0),EXDELLS_FONT_BOLD),
+            ]
+            if len(rows) > 1:
+                cmds.append(("ROWBACKGROUNDS",(0,1),(-1,-1),[WHITE,PALE]))
+        t.setStyle(TableStyle(cmds))
+        return t
+
+    def draw_page(canvas, doc_obj):
+        canvas.saveState()
+        w, h = A4
+
+        # Premium charcoal header with a fine gold accent.
+        canvas.setFillColor(DARK)
+        canvas.rect(0, h-13*mm, w, 13*mm, fill=1, stroke=0)
+        canvas.setFillColor(GOLD)
+        canvas.rect(0, h-13.5*mm, w, 0.5*mm, fill=1, stroke=0)
+
+        canvas.setFillColor(GOLD)
+        canvas.setFont(EXDELLS_FONT_BOLD, 9)
+        canvas.drawString(17*mm, h-8.5*mm, "Exdells India Pvt. Ltd.")
+
+        canvas.setFillColor(WHITE)
+        canvas.setFont(EXDELLS_FONT, 7)
+        canvas.drawRightString(w-17*mm, h-8.5*mm,
+                               "SOLAR  |  ENGINEERING  |  ENERGY")
+
+        # Clean footer with quotation reference and page number.
+        canvas.setStrokeColor(GOLD)
+        canvas.setLineWidth(0.7)
+        canvas.line(17*mm, 13.5*mm, w-17*mm, 13.5*mm)
+
+        canvas.setFillColor(MID)
+        canvas.setFont(EXDELLS_FONT, 6.8)
+        canvas.drawString(17*mm, 8*mm, f"{COMPANY}  |  {WEBSITE}")
+
+        canvas.setFillColor(MID)
+        canvas.drawRightString(w-17*mm, 8*mm,
+                               f"{data.get('quotation_no', '')}  |  PAGE {doc_obj.page:02d}")
+        canvas.restoreState()
+
+    story = []
+    hero = find_hero()
+
+    # PAGE 1 - COVER & COMMERCIAL SUMMARY
+    story += [
+        Spacer(1, 5*mm),
+        P("SOLAR  /  ENGINEERING  /  ENERGY", "GoldX"),
+        P("Exdells India Pvt. Ltd.", "BrandX"),
+        P("Rooftop Solar Project Proposal", "SectionX"),
+        P("A considered solar solution, engineered for your property.", "BodyX"),
+        Spacer(1, 3*mm)
+    ]
+    if hero:
+        story.append(PDFImage(str(hero), width=176*mm, height=68*mm))
+    else:
+        story.append(Spacer(1, 30*mm))
+
+    # PAGE 1 - CUSTOMER ACCEPTANCE follows the existing hero image.
+    story += [Spacer(1, 2*mm)]
+    acceptance = [
+        [P("PROPOSAL REFERENCE","GoldX"),P("CUSTOMER","GoldX")],
+        [P(f"<b>{esc(data['quotation_no'])}</b><br/>{esc(data['proposal_date'])}"),
+         P(f"<b>{esc(data['customer_name'])}</b><br/>{esc(data['site_address'])}<br/>{esc(data['phone'])}")]
+    ]
+    at = Table(acceptance,colWidths=[70*mm,106*mm])
+    at.setStyle(TableStyle([
+        ("BACKGROUND",(0,0),(-1,-1),PALE),("BOX",(0,0),(-1,-1),0.6,LINE),
+        ("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),9),
+        ("RIGHTPADDING",(0,0),(-1,-1),9),("TOPPADDING",(0,0),(-1,-1),9),
+        ("BOTTOMPADDING",(0,0),(-1,-1),9)
+    ]))
+    story.append(at)
+    story += section("Customer acceptance")
+    story.append(P("I / We acknowledge the proposed scope, pricing, assumptions and commercial terms in this proposal. "
+                   "Final execution shall be governed by the approved technical design and mutually agreed work order.", "BodyX"))
+    story += [
+        Spacer(1,6*mm)
+    ]
+    sign = Table([
+        ["For Exdells India Pvt. Ltd.","Customer acceptance"],
+        ["Authorised signatory: ______________________","Name: ______________________________"],
+        ["Date: __________________________________","Signature: __________________________"],
+        ["Company seal:","Date: _______________________________"]
+    ],colWidths=[88*mm,88*mm],rowHeights=[8*mm,12*mm,12*mm,12*mm],splitByRow=0)
+    sign.setStyle(TableStyle([
+        ("BACKGROUND",(0,0),(-1,0),PALE),("TEXTCOLOR",(0,0),(-1,0),DARK),
+        ("FONTNAME",(0,0),(-1,0),EXDELLS_FONT_BOLD),("FONTSIZE",(0,0),(-1,-1),8.5),
+        ("GRID",(0,0),(-1,-1),0.4,LINE),("VALIGN",(0,0),(-1,-1),"MIDDLE"),
+        ("LEFTPADDING",(0,0),(-1,-1),7)
+    ]))
+    story.append(sign)
+    story += [
+        Spacer(1, 2*mm),
+        P(
+            f"<b>{COMPANY}</b>  |  {esc(data.get('contact_phone') or PHONE)}  |  "
+            f"{EMAIL}  |  {WEBSITE}",
+            "SmallX"
+        )
+    ]
+
+    story.append(PageBreak())
+
+    story += [
+        Spacer(1, 4*mm),
+        P("PREPARED EXCLUSIVELY FOR", "GoldX"),
+        P(f"<b>{esc(data['customer_name'])}</b>  |  {esc(data['site_address'])}", "SectionX")
+    ]
+
+    summary = [
+        [P("PROPOSAL", "GoldX"), P("DATE", "GoldX"), P("SYSTEM", "GoldX"), P("CAPACITY", "GoldX")],
+        [P(f"<b>{esc(data['quotation_no'])}</b>"), P(esc(data["proposal_date"])),
+         P(f"<b>{esc(data['system_type'])}</b>"), P(f"<b>{data['capacity']:g} kW</b>")]
+    ]
+    stbl = Table(summary, colWidths=[52*mm, 38*mm, 43*mm, 43*mm])
+    stbl.setStyle(TableStyle([
+        ("BACKGROUND",(0,0),(-1,-1),PALE),("BOX",(0,0),(-1,-1),0.5,LINE),
+        ("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),7),
+        ("RIGHTPADDING",(0,0),(-1,-1),7),("TOPPADDING",(0,0),(-1,-1),7),
+        ("BOTTOMPADDING",(0,0),(-1,-1),7)
+    ]))
+    story += [stbl] + section("Your project at a glance")
+
+    metric_rows = [[
+        P(f"{data['capacity']:g} kW", "MetricX"),
+        P(pdf_money(data["total"]), "MetricX"),
+        P(f"{data['lifetime_years']} years", "MetricX")
+    ], [
+        P("PROPOSED SYSTEM SIZE", "MetricLabelX"),
+        P("TOTAL PROPOSAL VALUE", "MetricLabelX"),
+        P("PROJECTION PERIOD", "MetricLabelX")
+    ]]
+    mt = Table(metric_rows, colWidths=[58.7*mm]*3)
+    mt.setStyle(TableStyle([
+        ("BACKGROUND",(0,0),(-1,-1),PALE),("BOX",(0,0),(-1,-1),0.5,LINE),
+        ("INNERGRID",(0,0),(-1,-1),0.35,LINE),("VALIGN",(0,0),(-1,-1),"MIDDLE"),
+        ("LEFTPADDING",(0,0),(-1,-1),8),("TOPPADDING",(0,0),(-1,-1),8),
+        ("BOTTOMPADDING",(0,0),(-1,-1),8)
+    ]))
+    story.append(mt)
+    story += section("Commercial offer")
+    price_rows = [
+        [P("DESCRIPTION","WhiteX"),P("AMOUNT","WhiteX")],
+        [P("Solar EPC system - supply, installation and commissioning"),P(pdf_money(data["base_amount"]))],
+        [P(f"GST ({data['gst_rate']:.2f}%) - subject to tax verification"),P(pdf_money(data["gst_amount"]))],
+        [P("<b>Total proposal value</b>"),P(f"<b>{pdf_money(data['total'])}</b>")]
+    ]
+    story.append(make_table(price_rows,[125*mm,51*mm],True))
+    if data["show_subsidy"]:
+        story += [Spacer(1,2*mm),P(
+            f"<b>Indicative subsidy reference: {pdf_money(data['subsidy'])}</b> - subject to current scheme rules, "
+            "customer eligibility, DISCOM approval and government processing. It is not deducted from this proposal total.",
+            "SmallX")]
+    story += [
+        Spacer(1,3*mm),
+        P(f"<b>Contact:</b> {esc(data.get('contact_phone') or PHONE)}  |  {EMAIL}  |  {WEBSITE}", "SmallX"),
+    ]
+
+    # ENERGY PROJECTION CALCULATIONS
+    # PDF generation page removed; CRM metrics remain available.
+    annual_gen = data["capacity"] * data["yield_per_kw"]
+    usable_gen = annual_gen * data["self_consumption"] / 100
+    annual_saving = usable_gen * data["tariff"]
+
+    cumulative = []
+    annual_savings = []
+    total = 0
+    gen = annual_gen
+    tariff = data["tariff"]
+    for yr in range(1, int(data["lifetime_years"])+1):
+        saving = gen * data["self_consumption"]/100 * tariff
+        annual_savings.append(saving)
+        total += saving
+        cumulative.append(total)
+        gen *= (1-data["degradation"]/100)
+        tariff *= (1+data["tariff_escalation"]/100)
+
+    payback = "Not reached in projection"
+    for i, val in enumerate(cumulative):
+        if val >= data["total"]:
+            prev = cumulative[i-1] if i else 0
+            fraction = (data["total"]-prev)/(val-prev) if val > prev else 0
+            payback = f"Approx. {i+fraction+1:.1f} years"
+            break
+
+
+    story += section("Estimated energy & savings outlook")
+
+    projection_metrics = [
+        [
+            P(f"{annual_gen:,.0f} kWh", "MetricX"),
+            P(pdf_money(annual_saving), "MetricX"),
+            P(esc(payback), "MetricX")
+        ],
+        [
+            P("ESTIMATED ANNUAL GENERATION", "MetricLabelX"),
+            P("ESTIMATED YEAR-1 SAVINGS", "MetricLabelX"),
+            P("INDICATIVE PAYBACK", "MetricLabelX")
+        ]
+    ]
+
+    projection_table = Table(projection_metrics, colWidths=[58.7*mm]*3)
+    projection_table.setStyle(TableStyle([
+        ("BACKGROUND",(0,0),(-1,-1),PALE),
+        ("BOX",(0,0),(-1,-1),0.6,LINE),
+        ("INNERGRID",(0,0),(-1,-1),0.35,LINE),
+        ("VALIGN",(0,0),(-1,-1),"MIDDLE"),
+        ("ALIGN",(0,0),(-1,-1),"LEFT"),
+        ("LEFTPADDING",(0,0),(-1,-1),7),
+        ("RIGHTPADDING",(0,0),(-1,-1),5),
+        ("TOPPADDING",(0,0),(-1,-1),7),
+        ("BOTTOMPADDING",(0,0),(-1,-1),7),
+    ]))
+    story += [
+        projection_table,
+        Spacer(1, 3*mm),
+        ProjectionChart(
+            list(range(1, len(cumulative)+1)),
+            cumulative,
+            data["total"],
+            height=62*mm
+        ),
+        Spacer(1, 2*mm),
+        P(
+            "Illustrative projection based on the generation, self-consumption, tariff, "
+            "degradation and tariff-escalation assumptions entered for this quotation. "
+            "Actual generation and savings may vary.",
+            "SmallX"
+        ),
+        PageBreak()
+    ]
+
+    # PAGE 3 - TECHNICAL SCHEDULE
+    story += [
+        Spacer(1,4*mm),P("ENGINEERING & EQUIPMENT", "GoldX"),
+        P("Technical specifications", "BrandX"),
+        P(f"{data['capacity']:g} kW | {esc(data['system_type'])} | {esc(data['roof_type'])} roof | {esc(data['customer_type'])}", "BodyX")
+    ]
+    story += section("Major equipment schedule")
+    technical_rows = [[
+        P("NO.", "WhiteX"), P("ITEM", "WhiteX"),
+        P("SPECIFICATION", "WhiteX"), P("QTY", "WhiteX"),
+        P("MAKE", "WhiteX"), P("WARRANTY", "WhiteX")
+    ]]
+    for idx, item in enumerate(items, 1):
+        technical_rows.append([
+            P(esc(item.get("S.No.", idx)), "SmallX"),
+            P(esc(item.get("Item", "")), "SmallX"),
+            P(esc(item.get("Specification", "")), "SmallX"),
+            P(esc(item.get("Qty", "")), "SmallX"),
+            P(esc(item.get("Make", "")), "SmallX"),
+            P(esc(item.get("Warranty", "")), "SmallX")
+        ])
+    story.append(make_table(
+        technical_rows,
+        [11*mm, 27*mm, 68*mm, 16*mm, 27*mm, 27*mm],
+        True, 7.2, 3
+    ))
+    story += section("Engineering and quality notes")
+    for note in [
+        "Final module count, DC/AC ratio and inverter configuration will be confirmed in the approved design.",
+        "Structure design, wind loading, anchoring and waterproofing details are subject to roof/site assessment.",
+        "Electrical protection, earthing, cable sizing and installation shall follow approved drawings and applicable standards.",
+        "Grid synchronisation, net-metering and export arrangements are subject to local DISCOM requirements and approvals.",
+        "Equipment makes and warranties are as specified in the final approved bill of materials and OEM documentation."
+    ]:
+        story.append(P("? " + esc(note), "SmallX"))
+
+    story += [
+        Spacer(1, 2*mm),
+        P("<b>Important design note:</b> Equipment quantities and specifications are indicative until site survey, "
+          "structural assessment and engineering approval are completed.", "SmallX"),
+        PageBreak()
+    ]
+
+    # PAGE 5 - COMMERCIAL TERMS, DOCUMENT CHECKLIST & BANKING
+    story += [
+        Spacer(1, 4*mm),
+        P("COMMERCIAL & CUSTOMER INFORMATION", "GoldX"),
+        P("Execution Schedule, Documents & Payment Terms", "BrandX"),
+        P(
+            "The following commercial conditions and document checklists "
+            "are provided to support smooth project execution and applicable "
+            "net-metering, subsidy or financing processes.",
+            "BodyX"
+        )
+    ]
+
+    story += section("4. Commercial terms and execution schedule")
+    terms = [
+        [P("MILESTONE", "WhiteX"), P("DETAILS", "WhiteX")],
+        [P("Offer validity"), P(f"{data['validity_days']} days from the date of proposal")],
+        [P("Supply and installation"), P(
+            f"Target completion within {data['delivery_days']} days from receipt "
+            "of the signed contract/work order and agreed payment milestones, "
+            "subject to site readiness, approvals and material availability."
+        )],
+        [P("Advance payment"), P(f"{data['advance_percent']}% on acceptance of proposal / work order")],
+        [P("Balance payment"), P(f"{100-data['advance_percent']}% before dispatch of major equipment")],
+        [P("Commissioning"), P("After installation, testing and completion of applicable grid/DISCOM formalities")]
+    ]
+    story.append(make_table(terms, [43*mm, 133*mm], True, 7.2))
+
+    story += [
+        Spacer(1, 2*mm),
+        P(
+            "<b>Payment methods:</b> UPI / NEFT / IMPS / RTGS are recommended. "
+            "Cheque payments shall be treated as received only when the amount "
+            "is credited to the EXDELLS INDIA PRIVATE LIMITED bank account.",
+            "SmallX"
+        )
+    ]
+
+    story += section("5. Documents for net-metering application and subsidy")
+    net_docs = [
+        "Customer's active email ID.",
+        "Recent customer photograph.",
+        "PAN card.",
+        "Aadhaar card.",
+        "Cancelled cheque of the relevant bank account.",
+        "Property ownership document / property proof (copy).",
+        "Latest electricity bill.",
+        "Stamp paper of ?500 denomination, 2 numbers, for the agreement between customer and company, as applicable.",
+        "Registered mobile number for OTP verification and portal login.",
+        "Site latitude and longitude."
+    ]
+    for i, item in enumerate(net_docs, 1):
+        story.append(P(f"<b>{i}.</b> {esc(item)}", "SmallX"))
+
+    story.append(P(
+        "Document requirements may vary by scheme, DISCOM, portal and applicant category. "
+        "Final requirements will be confirmed before submission. Please share personal "
+        "documents securely with the authorised EXDELLS representative.",
+        "SmallX"
+    ))
+
+    story += section("6. Additional documents for loan application")
+    loan_docs = [
+        "All applicable documents listed in the net-metering / subsidy checklist above.",
+        "Latest Income Tax Returns (ITR), as required by the lending institution.",
+        "Recent bank statements for the period requested by the lending institution."
+    ]
+    for i, item in enumerate(loan_docs, 1):
+        story.append(P(f"<b>{i}.</b> {esc(item)}", "SmallX"))
+
+    story.append(PageBreak())
+    story += [
+        Spacer(1, 2*mm),
+        P("PROJECT PAYMENT & CLOSING DETAILS", "GoldX"),
+        P("Banking and important information", "BrandX")
+    ]
+    story += section("7. Banking details")
+    bank = [
+        ["Beneficiary", COMPANY],
+        ["Bank account", data["bank_account"]],
+        ["IFSC", data["ifsc"]],
+        ["Branch", data["bank_branch"]]
+    ]
+    story.append(make_table(
+        [[P(esc(a), "SmallX"), P(esc(b), "SmallX")] for a, b in bank],
+        [42*mm, 134*mm], False, 7
+    ))
+
+    story += [
+        Spacer(1, 3*mm),
+        P(
+            "<b>Subsidy disclaimer:</b> Any subsidy is subject to prevailing "
+            "government policy, scheme eligibility, customer documentation, "
+            "DISCOM/authority approval and government processing. Subsidy is "
+            "not guaranteed and is not deducted from the proposal total unless "
+            "expressly stated in the commercial offer.",
+            "SmallX"
+        ),
+        P(
+            "<b>Tax disclaimer:</b> GST shown in this proposal is calculated "
+            "using the rate entered for this quotation. Applicable tax "
+            "classification and rate must be verified before issuing the final "
+            "tax invoice.",
+            "SmallX"
+        ),
+    ]
+
+    story += [Spacer(1, 2*mm), ExdellsTrustImpactPanel()]
+
+    # EXDELLS MINIMAL PREMIUM THANK YOU CLOSING
+    thank_you_style = ParagraphStyle(
+        name="ThankYouPremium",
+        fontName=EXDELLS_FONT_BOLD,
+        fontSize=34,
+        leading=42,
+        alignment=1,
+        textColor=GOLD,
+        spaceBefore=0,
+        spaceAfter=0,
+    )
+
+    thank_you_panel = Table(
+        [[Paragraph("THANK YOU", thank_you_style)]],
+        colWidths=[176*mm],
+        rowHeights=[42*mm],
+    )
+
+    thank_you_panel.setStyle(TableStyle([
+        ("BACKGROUND", (0,0), (-1,-1), DARK),
+        ("BOX", (0,0), (-1,-1), 1.8, GOLD),
+        ("INNERGRID", (0,0), (-1,-1), 0.5, DARK),
+        ("ALIGN", (0,0), (-1,-1), "CENTER"),
+        ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+        ("LEFTPADDING", (0,0), (-1,-1), 12),
+        ("RIGHTPADDING", (0,0), (-1,-1), 12),
+        ("TOPPADDING", (0,0), (-1,-1), 12),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 12),
+    ]))
+
+    story += [Spacer(1, 5*mm), thank_you_panel]
+
+    doc.build(story,onFirstPage=draw_page,onLaterPages=draw_page)
+    return buffer.getvalue(), {
+        "annual_generation":annual_gen,
+        "year1_saving":annual_saving,
+        "projected_savings":cumulative[-1] if cumulative else 0,
+        "payback":payback
+    }
+
+
+init_quotes()
+
+st.markdown("""
+<div style="padding:25px 28px;background:linear-gradient(115deg,#101217,#28251e);
+border:1px solid #D1AD5A66;margin-bottom:18px;">
+<div style="color:#D1AD5A;font-size:10px;letter-spacing:3px;font-weight:800;">EXDELLS INDIA PRIVATE LIMITED</div>
+<div style="color:white;font-family:Georgia,serif;font-size:32px;margin-top:5px;">Quotation Studio</div>
+<div style="color:#D4D0C7;font-size:12px;margin-top:5px;">Solar | Engineering | Energy &nbsp; | &nbsp; Premium project proposals</div>
+</div>
+""",unsafe_allow_html=True)
+
+tab_new,tab_history = st.tabs(["Create quotation","Quotation history"])
+
+with tab_new:
+    st.subheader("1. Customer & project")
+    a,b,c = st.columns(3)
+    with a:
+        quotation_no = st.text_input("Proposal number",value=next_quote_number())
+        proposal_date = st.date_input("Proposal date",value=date.today())
+        customer_name = st.text_input("Customer name *")
+        phone = st.text_input("Mobile number")
+        quotation_contact = st.text_input("Quotation contact number(s)", value=PHONE, help="PDF par dikhne wala contact; default company numbers hain.")
+    with b:
+        customer_email = st.text_input("Customer email")
+        customer_type = st.selectbox("Building category",["Domestic","Commercial","Institutional","Industrial"])
+        roof_type = st.selectbox("Roof type",["RCC","Metal sheet","Tin shed","Ground mounted","Other"])
+        capacity = st.number_input("System capacity (kW)",min_value=0.5,max_value=500.0,value=5.0,step=0.5)
+    with c:
+        system_type = st.selectbox("System configuration",["On-grid","Hybrid","Off-grid"])
+        site_address = st.text_area("Installation address",value="Jaipur, Rajasthan",height=95)
+        validity_days = st.number_input("Offer validity (days)",min_value=1,max_value=90,value=10)
+
+    st.divider()
+    st.subheader("2. Commercial pricing")
+    p1,p2,p3 = st.columns(3)
+    with p1:
+        base_amount = st.number_input("EPC base amount (?)",min_value=0.0,value=229568.41,step=1000.0)
+    with p2:
+        gst_rate = st.number_input("GST rate (%) - verify",min_value=0.0,max_value=100.0,value=8.9,step=0.1)
+    with p3:
+        advance_percent = st.number_input("Advance payment (%)",min_value=0,max_value=100,value=25)
+
+    gst_amount = round(base_amount*gst_rate/100,2)
+    total = round(base_amount+gst_amount,2)
+    m1,m2,m3 = st.columns(3)
+    m1.metric("EPC base",money(base_amount))
+    m2.metric(f"GST ({gst_rate:.2f}%)",money(gst_amount))
+    m3.metric("Total proposal value",money(total))
+
+    show_subsidy = False
+    subsidy = 0.0
+    if customer_type == "Domestic" and system_type in ["On-grid","Hybrid"]:
+        show_subsidy = st.checkbox("Show indicative subsidy note",value=True)
+        if show_subsidy:
+            subsidy = st.number_input("Indicative subsidy amount (?)",min_value=0.0,value=78000.0,step=1000.0)
+
+    st.divider()
+    st.subheader("3. Solar generation & savings assumptions")
+    st.caption("Estimates are editable. Use a site-specific design and the customer's actual electricity bill wherever available.")
+    f1,f2,f3 = st.columns(3)
+    with f1:
+        yield_per_kw = st.number_input("Annual yield (kWh per kW)",min_value=500,max_value=2200,value=1500,step=25)
+        tariff = st.number_input("Electricity tariff (? / unit)",min_value=0.0,max_value=100.0,value=8.0,step=0.25)
+    with f2:
+        self_consumption = st.slider("Self-consumed solar energy (%)",min_value=10,max_value=100,value=85)
+        degradation = st.number_input("Annual module degradation (%)",min_value=0.0,max_value=3.0,value=0.5,step=0.1)
+    with f3:
+        tariff_escalation = st.number_input("Annual tariff escalation (%)",min_value=0.0,max_value=15.0,value=3.0,step=0.5)
+        lifetime_years = st.selectbox("Projection period (years)",[20,25,30],index=1)
+
+    annual_gen_preview = capacity*yield_per_kw
+    saving_preview = annual_gen_preview*self_consumption/100*tariff
+    st.info(f"Indicative first-year generation: **{annual_gen_preview:,.0f} units**  |  "
+            f"Estimated first-year bill saving: **{money(saving_preview)}**. Not a guarantee.")
+
+    st.divider()
+    st.subheader("4. Technical equipment schedule")
+    default_items = pd.DataFrame([
+        {
+            "S.No.": 1,
+            "Item": "Solar PV Modules",
+            "Specification": "560 Wp mono half-cut bifacial crystalline silicon PV modules; efficiency >21%; BIS approval as per IS/IEC 61215 and IEC 61730; 144 cells. Generation / power warranty: 30 years. Panels subject to availability.",
+            "Qty": "9",
+            "Make": "ADANI / WAAREE",
+            "Warranty": "30 years power warranty"
+        },
+        {
+            "S.No.": 2,
+            "Item": "Module Mounting Structures",
+            "Specification": "Mild steel pre-galvanised module mounting structure including civil work for RCC roof. Leg size: 60x60x2 mm. Purlin / rafter: 60x60x2 mm / 40x40x2 mm. Base plate: 200x200x6 mm with 4 anchor fasteners per base plate.",
+            "Qty": "1 set",
+            "Make": "TATA",
+            "Warranty": "30 years"
+        },
+        {
+            "S.No.": 3,
+            "Item": "Inverters",
+            "Specification": "5 kW string inverter, single phase, suitable for rooftop systems, IP65 protection against dust and water. Final model and configuration as per approved design.",
+            "Qty": "01",
+            "Make": "POLYCAB",
+            "Warranty": "8 years"
+        },
+        {
+            "S.No.": 4,
+            "Item": "Earthing / Ground Earthing",
+            "Specification": "Earthing provided for AC system, DC system and lightning arrester. Copper-bonded earthing using 6 sq mm copper cable, as per approved design and applicable standards.",
+            "Qty": "03",
+            "Make": "MNRE Standards",
+            "Warranty": "As per approved scope"
+        },
+        {
+            "S.No.": 5,
+            "Item": "ACDB / DCDB, Cables & Accessories",
+            "Specification": "Distribution boxes for AC and DC side protection (ACDB / DCDB), cables and accessories, including MC4 connectors. Cables shall conform to IS 1554 / IS 694 Part 1 of 1988; 650 V / 1.1 kV grade as required. Aluminium cable, if required, is in customer's scope.",
+            "Qty": "1 set",
+            "Make": "Havells / Schneider (MCB); Elmex (SPD); Polycab / Havells / KEI / RR (cables); Staubli (MC4)",
+            "Warranty": "As per OEM"
+        },
+        {
+            "S.No.": 6,
+            "Item": "Meter",
+            "Specification": "Net meter and solar meter as required by the concerned DISCOM and applicable grid-interconnection process.",
+            "Qty": "1 set",
+            "Make": "As per DISCOM requirement",
+            "Warranty": "As per DISCOM / OEM"
+        },
+        {
+            "S.No.": 7,
+            "Item": "Electrical Work",
+            "Specification": "Experienced electrical engineers and technicians for installation and electrical work at site, executed as per approved drawing and Single Line Diagram (SLD).",
+            "Qty": "As per drawing & SLD",
+            "Make": "EXDELLS execution team",
+            "Warranty": "As per agreed scope"
+        }
+    ])
+
+    make_options = [
+        "ADANI / WAAREE", "ADANI", "WAAREE", "TATA", "POLYCAB",
+        "MNRE Standards",
+        "Havells / Schneider (MCB); Elmex (SPD); Polycab / Havells / KEI / RR (cables); Staubli (MC4)",
+        "As per DISCOM requirement", "EXDELLS execution team", "Other"
+    ]
+
+    edited_items = st.data_editor(
+        default_items,
+        num_rows="dynamic",
+        use_container_width=True,
+        hide_index=True,
+        key="quote_equipment_editor_professional_v2",
+        column_config={
+            "S.No.": st.column_config.NumberColumn("S.No.", min_value=1, step=1, format="%d"),
+            "Item": st.column_config.TextColumn("Item", width="medium", required=True),
+            "Specification": st.column_config.TextColumn("Specification", width="large", required=True),
+            "Qty": st.column_config.TextColumn("Qty", width="small"),
+            "Make": st.column_config.SelectboxColumn("Make", options=make_options, width="large"),
+            "Warranty": st.column_config.TextColumn("Warranty", width="medium")
+        }
+    )
+
+    st.divider()
+    st.subheader("5. Execution, payment & banking")
+    t1,t2,t3 = st.columns(3)
+    with t1:
+        delivery_days = st.number_input("Target delivery / installation days",min_value=1,max_value=180,value=45)
+        bank_account = st.text_input("Bank account number",value="29040200020720")
+    with t2:
+        ifsc = st.text_input("IFSC",value="BARB0KALWAR")
+        bank_branch = st.text_input("Bank branch",value="SK Gold Star Plot No 11 Scheme No 21 Ambe NR, Jaipur 302012")
+    with t3:
+        st.caption("Payment milestones, bank details and execution timeline can be edited before issuing.")
+
+    st.warning("Verify GST treatment, subsidy eligibility, final equipment specifications, customer tariff and site-specific generation assumptions before issuing. Subsidy is not deducted from the proposal total.")
+
+    if st.button("Generate & Save Premium PDF",type="primary",use_container_width=True):
+        if not customer_name.strip():
+            st.error("Customer name is required.")
+        elif not site_address.strip():
+            st.error("Installation address is required.")
+        elif not quotation_no.strip():
+            st.error("Proposal number is required.")
+        else:
+            try:
+                payload = {
+                    "quotation_no":quotation_no.strip(),
+                    "proposal_date":proposal_date.strftime("%d %B %Y"),
+                    "customer_name":customer_name.strip(),
+                    "phone":phone.strip(),
+                    "contact_phone":quotation_contact.strip(),
+                    "email":customer_email.strip(),
+                    "customer_type":customer_type,
+                    "roof_type":roof_type,
+                    "capacity":capacity,
+                    "system_type":system_type,
+                    "site_address":site_address.strip(),
+                    "validity_days":validity_days,
+                    "base_amount":base_amount,
+                    "gst_rate":gst_rate,
+                    "gst_amount":gst_amount,
+                    "total":total,
+                    "show_subsidy":show_subsidy,
+                    "subsidy":subsidy,
+                    "advance_percent":advance_percent,
+                    "delivery_days":delivery_days,
+                    "bank_account":bank_account,
+                    "ifsc":ifsc,
+                    "bank_branch":bank_branch,
+                    "yield_per_kw":yield_per_kw,
+                    "tariff":tariff,
+                    "self_consumption":self_consumption,
+                    "degradation":degradation,
+                    "tariff_escalation":tariff_escalation,
+                    "lifetime_years":lifetime_years
+                }
+                items = edited_items.fillna("").to_dict("records")
+                for item in items:
+                    make = str(item.get("Make", "")).strip().upper()
+                    item_name = str(item.get("Item", "")).strip().upper()
+                    if "MOUNTING" in item_name and make == "TATA":
+                        if not str(item.get("Warranty", "")).strip():
+                            item["Warranty"] = "30 years"
+                    elif "SOLAR PV" in item_name and make in ("ADANI", "WAAREE", "ADANI / WAAREE"):
+                        if not str(item.get("Warranty", "")).strip():
+                            item["Warranty"] = "30 years power warranty"
+                pdf_bytes,projection = make_pdf(payload,items)
+                safe_no = "".join(ch for ch in quotation_no if ch.isalnum() or ch in "-_")
+                pdf_path = OUT_DIR / f"{safe_no}.pdf"
+                if pdf_path.exists():
+                    st.error("A PDF with this filename already exists. Use a new proposal number.")
+                    st.stop()
+                pdf_path.write_bytes(pdf_bytes)
+
+                with connect() as con:
+                    con.execute("""
+                        INSERT INTO quotations
+                        (quotation_no,customer_name,phone,total,pdf_path,data_json,created_at)
+                        VALUES (?,?,?,?,?,?,?)
+                    """,(
+                        quotation_no.strip(),customer_name.strip(),phone.strip(),
+                        total,str(pdf_path),
+                        json.dumps({"quotation":payload,"items":items,"projection":projection},ensure_ascii=False),
+                        datetime.now().isoformat(timespec="seconds")
+                    ))
+
+                st.success(f"Quotation {quotation_no} generated and saved.")
+                r1,r2,r3 = st.columns(3)
+                r1.metric("Year-1 generation",f"{projection['annual_generation']:,.0f} units")
+                r2.metric("Year-1 estimated saving",money(projection["year1_saving"]))
+                r3.metric("Simple payback",projection["payback"])
+                st.download_button("Download Premium PDF",data=pdf_bytes,
+                    file_name=f"{safe_no}.pdf",mime="application/pdf",
+                    type="primary",use_container_width=True)
+                st.caption(f"Saved in CRM: {pdf_path}")
+            except sqlite3.IntegrityError:
+                st.error("This proposal number already exists in quotation history. Use a new number.")
+            except Exception as exc:
+                st.error(f"PDF generation failed: {exc}")
+
+with tab_history:
+    st.subheader("Saved quotations")
+    with connect() as con:
+        rows = con.execute("""
+            SELECT id,quotation_no,customer_name,phone,total,pdf_path,created_at
+            FROM quotations ORDER BY id DESC LIMIT 200
+        """).fetchall()
+    if rows:
+        history = pd.DataFrame([dict(r) for r in rows])
+        display = history[["quotation_no","customer_name","phone","total","created_at"]].copy()
+        display["total"] = display["total"].apply(money)
+        st.dataframe(display,use_container_width=True,hide_index=True)
+        options = {
+            f"{r['quotation_no']} | {r['customer_name']} | {money(r['total'])}":r
+            for r in rows
+        }
+        selected = st.selectbox("Select quotation to download",list(options.keys()))
+        record = options[selected]
+        file_path = Path(record["pdf_path"])
+        if file_path.exists():
+            st.download_button("Download selected quotation",
+                data=file_path.read_bytes(),file_name=file_path.name,
+                mime="application/pdf",type="primary")
+        else:
+            st.warning("Saved PDF file is missing from the quotations folder.")
+    else:
+        st.info("No quotations saved yet. Create your first proposal.")

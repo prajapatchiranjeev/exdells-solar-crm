@@ -1,0 +1,35 @@
+
+.env.crm
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+# Local databases and SQLite sidecar files
+database/*.sqlite3
+database/*.sqlite3-*
+database/*.db
+database/*.db-*
+# Backups, exports and generated archives
+backups/
+exports/
+*.zip
+# Python generated files
+__pycache__/
+*.py[cod]
+# Local tooling
+.DS_Store
+# Deployment and local-only files
+directory_audit_full.txt
+.agents/
+.claude/
+*.log
+data/quotations/
+database/*.bak
+database/*.backup*
+database/*before*.py
+exports/**
+*.bak
+*.backup*
+*.before*
