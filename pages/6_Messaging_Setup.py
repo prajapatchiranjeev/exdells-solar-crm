@@ -54,7 +54,13 @@ st.subheader("Team Contact Directory")
 
 if members:
     for member in members:
-        mid, name, role, active, phone, sms, wa = member
+        mid = member["id"]
+        name = member["name"]
+        role = member["role"]
+        active = member["active"]
+        phone = member["phone"]
+        sms = member["sms_opt_in"]
+        wa = member["whatsapp_opt_in"]
         with st.expander(f"{name} ? {role}"):
             with st.form(f"member_{mid}"):
                 new_phone = st.text_input(

@@ -1,7 +1,12 @@
 import hashlib
 import secrets
 import hmac
-from datetime import datetime, timezone
+import os
+from datetime import datetime, timezone, timedelta
+
+import extra_streamlit_components as stx
+from dotenv import load_dotenv
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 import psycopg
 import streamlit as st
@@ -99,7 +104,73 @@ def login(email, password):
     }
 
 
-def auth_screen():
+
+AUTH_COOKIE_NAME = "exdells_auth"
+AUTH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60
+
+
+def _serializer():
+    load_dotenv(".env", override=True)
+    secret = os.getenv("EXDELLS_AUTH_SECRET", "").strip()
+    if len(secret) < 40:
+        raise RuntimeError(
+            "EXDELLS_AUTH_SECRET is missing or too short. "
+            "Configure it in the local .env or Render environment."
+        )
+    return URLSafeTimedSerializer(secret, salt="exdells-crm-login-v1")
+
+
+def _cookie_manager():
+    return stx.CookieManager(key="exdells_cookie_manager")
+
+
+def _cookie_is_secure():
+    try:
+        return str(st.context.url).lower().startswith("https://")
+    except Exception:
+        return os.getenv("RENDER", "").lower() == "true"
+
+
+def _set_auth_cookie(user, manager):
+    token = _serializer().dumps({"uid": user["id"]})
+    manager.set(
+        AUTH_COOKIE_NAME,
+        token,
+        key="exdells_auth_cookie_set",
+        path="/",
+        max_age=AUTH_COOKIE_MAX_AGE,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+        secure=_cookie_is_secure(),
+        same_site="lax",
+    )
+
+
+def _delete_auth_cookie(manager):
+    if AUTH_COOKIE_NAME in getattr(manager, "cookies", {}):
+        manager.delete(AUTH_COOKIE_NAME, key="exdells_auth_cookie_delete")
+
+
+def _read_auth_cookie(manager):
+    cookies = manager.get_all(key="exdells_auth_cookie_read")
+    token = cookies.get(AUTH_COOKIE_NAME) if isinstance(cookies, dict) else None
+
+    if not token:
+        return None
+
+    try:
+        payload = _serializer().loads(
+            token,
+            max_age=AUTH_COOKIE_MAX_AGE,
+        )
+        if not isinstance(payload, dict) or "uid" not in payload:
+            raise BadSignature("Invalid login token")
+        return payload["uid"]
+    except (BadSignature, SignatureExpired, TypeError, ValueError):
+        _delete_auth_cookie(manager)
+        return None
+
+
+def auth_screen(cookie_manager):
     st.markdown(
         "<h1 style='text-align:center'>EXDELLS CRM</h1>",
         unsafe_allow_html=True
@@ -150,6 +221,7 @@ def auth_screen():
         if submitted:
             user = login(email, password)
             if user:
+                _set_auth_cookie(user, cookie_manager)
                 st.session_state["exdells_user"] = user
                 st.rerun()
             else:
@@ -186,13 +258,21 @@ def auth_screen():
                     st.error("This email is already registered.")
 
 
+
 def require_auth(page_name):
     init_auth()
 
+    cookie_manager = _cookie_manager()
     session_user = st.session_state.get("exdells_user")
 
-    if not session_user or not session_user.get("id"):
-        auth_screen()
+    user_id = session_user.get("id") if session_user else None
+
+    if not user_id:
+        user_id = _read_auth_cookie(cookie_manager)
+
+    if not user_id:
+        st.session_state.pop("exdells_user", None)
+        auth_screen(cookie_manager)
         st.stop()
 
     with db() as con:
@@ -200,12 +280,13 @@ def require_auth(page_name):
             SELECT id, full_name, email, role, status
             FROM user_accounts
             WHERE id=?
-        """, (session_user["id"],)).fetchone()
+        """, (user_id,)).fetchone()
 
     if not current or current["status"] != "active":
         st.session_state.pop("exdells_user", None)
+        _delete_auth_cookie(cookie_manager)
         st.warning("Your account is inactive or access has been revoked.")
-        auth_screen()
+        auth_screen(cookie_manager)
         st.stop()
 
     user = dict(current)
@@ -225,6 +306,7 @@ def require_auth(page_name):
 
     if st.sidebar.button("Logout", key="exdells_logout"):
         st.session_state.pop("exdells_user", None)
+        _delete_auth_cookie(cookie_manager)
         st.rerun()
 
     if user["role"] == "Super Admin":

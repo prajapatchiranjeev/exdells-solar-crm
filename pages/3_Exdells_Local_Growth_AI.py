@@ -1404,7 +1404,11 @@ else:
     st.caption(f"{len(saved_posts)} saved post(s)")
 
     for item in saved_posts:
-        activity_id, title, content, status, created_at = item
+        activity_id = item["id"]
+        title = item["title"]
+        content = item["content"]
+        status = item["status"]
+        created_at = item["created_at"]
 
         with st.expander(f"#{activity_id} · {title}"):
             st.caption(f"{status} · {created_at}")
@@ -1434,7 +1438,11 @@ if not logs:
     st.info("No saved review drafts yet.")
 else:
     for item in logs:
-        activity_id, title, content, status, created_at = item
+        activity_id = item["id"]
+        title = item["title"]
+        content = item["content"]
+        status = item["status"]
+        created_at = item["created_at"]
         with st.expander(f"#{activity_id} · {title}"):
             st.caption(f"{status} · {created_at}")
             st.text_area(
