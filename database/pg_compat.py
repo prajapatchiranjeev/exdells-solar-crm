@@ -19,7 +19,13 @@ class HybridRow(dict):
 
 
 def hybrid_row(cursor):
-    names = [column.name for column in cursor.description]
+    description = cursor.description
+
+    # INSERT/UPDATE/DELETE without RETURNING have no result columns.
+    if description is None:
+        return lambda values: HybridRow()
+
+    names = [column.name for column in description]
 
     def make_row(values):
         return HybridRow(zip(names, values))

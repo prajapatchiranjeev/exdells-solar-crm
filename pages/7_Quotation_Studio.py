@@ -1052,22 +1052,19 @@ with tab_new:
                             item["Warranty"] = "30 years power warranty"
                 pdf_bytes,projection = make_pdf(payload,items)
                 safe_no = "".join(ch for ch in quotation_no if ch.isalnum() or ch in "-_")
-                pdf_path = OUT_DIR / f"{safe_no}.pdf"
-                if pdf_path.exists():
-                    st.error("A PDF with this filename already exists. Use a new proposal number.")
-                    st.stop()
-                pdf_path.write_bytes(pdf_bytes)
+                pdf_filename = f"{safe_no}.pdf"
 
                 with connect() as con:
                     con.execute("""
                         INSERT INTO quotations
-                        (quotation_no,customer_name,phone,total,pdf_path,data_json,created_at)
-                        VALUES (?,?,?,?,?,?,?)
+                        (quotation_no,customer_name,phone,total,pdf_path,data_json,created_at,pdf_data)
+                        VALUES (?,?,?,?,?,?,?,?)
                     """,(
                         quotation_no.strip(),customer_name.strip(),phone.strip(),
-                        total,str(pdf_path),
+                        total,None,
                         json.dumps({"quotation":payload,"items":items,"projection":projection},ensure_ascii=False),
-                        datetime.now().isoformat(timespec="seconds")
+                        datetime.now().isoformat(timespec="seconds"),
+                        pdf_bytes
                     ))
 
                 st.success(f"Quotation {quotation_no} generated and saved.")
@@ -1076,9 +1073,9 @@ with tab_new:
                 r2.metric("Year-1 estimated saving",money(projection["year1_saving"]))
                 r3.metric("Simple payback",projection["payback"])
                 st.download_button("Download Premium PDF",data=pdf_bytes,
-                    file_name=f"{safe_no}.pdf",mime="application/pdf",
+                    file_name=pdf_filename,mime="application/pdf",
                     type="primary",use_container_width=True)
-                st.caption(f"Saved in CRM: {pdf_path}")
+                st.caption("PDF securely saved in the CRM database.")
             except psycopg.IntegrityError:
                 st.error("This proposal number already exists in quotation history. Use a new number.")
             except Exception as exc:
@@ -1088,7 +1085,7 @@ with tab_history:
     st.subheader("Saved quotations")
     with connect() as con:
         rows = con.execute("""
-            SELECT id,quotation_no,customer_name,phone,total,pdf_path,created_at
+            SELECT id,quotation_no,customer_name,phone,total,pdf_path,created_at,pdf_data
             FROM quotations ORDER BY id DESC LIMIT 200
         """).fetchall()
     if rows:
@@ -1102,12 +1099,21 @@ with tab_history:
         }
         selected = st.selectbox("Select quotation to download",list(options.keys()))
         record = options[selected]
-        file_path = Path(record["pdf_path"])
-        if file_path.exists():
-            st.download_button("Download selected quotation",
-                data=file_path.read_bytes(),file_name=file_path.name,
-                mime="application/pdf",type="primary")
+        safe_no = "".join(
+            ch for ch in str(record["quotation_no"])
+            if ch.isalnum() or ch in "-_"
+        )
+        pdf_data = record["pdf_data"]
+
+        if pdf_data:
+            st.download_button(
+                "Download selected quotation",
+                data=bytes(pdf_data),
+                file_name=f"{safe_no}.pdf",
+                mime="application/pdf",
+                type="primary"
+            )
         else:
-            st.warning("Saved PDF file is missing from the quotations folder.")
+            st.warning("PDF data is not available for this quotation. Please regenerate it.")
     else:
         st.info("No quotations saved yet. Create your first proposal.")
