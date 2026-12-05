@@ -1,4 +1,4 @@
-﻿import hashlib
+import hashlib
 import secrets
 import hmac
 from datetime import datetime, timezone
@@ -31,7 +31,8 @@ PAGE_ACCESS = {
     ],
     "6_Messaging_Setup.py": ["Super Admin", "Admin"],
     "7_Quotation_Studio.py": [
-        "Super Admin", "Admin", "Manager", "Sales Executive", "Accounts"
+        "Super Admin", "Admin", "Manager", "Telecaller",
+        "Sales Executive", "Site Engineer", "Accounts"
     ],
 }
 
