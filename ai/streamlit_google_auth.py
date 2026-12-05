@@ -1,9 +1,10 @@
-﻿import json
+import json
 from urllib.parse import urlencode
 
 import streamlit as st
 
-from .google_config import REDIRECT_URI, STATE_FILE
+from .google_config import REDIRECT_URI
+from .google_token_store import save_value, load_value, delete_value
 from .google_oauth import (
     get_authorization_url,
     complete_authorization,
@@ -12,32 +13,27 @@ from .google_oauth import (
 
 
 def save_oauth_state(state, code_verifier):
-    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-
-    STATE_FILE.write_text(
-        json.dumps({
-            "state": state,
-            "code_verifier": code_verifier
-        }),
-        encoding="utf-8"
-    )
+    payload = json.dumps({
+        "state": state,
+        "code_verifier": code_verifier
+    })
+    save_value("oauth_state", payload)
 
 
 def load_oauth_state():
-    if not STATE_FILE.exists():
+    saved = load_value("oauth_state")
+
+    if not saved:
         return None
 
     try:
-        return json.loads(
-            STATE_FILE.read_text(encoding="utf-8")
-        )
-    except (OSError, json.JSONDecodeError):
+        return json.loads(saved)
+    except (ValueError, TypeError):
         return None
 
 
 def clear_oauth_state():
-    if STATE_FILE.exists():
-        STATE_FILE.unlink()
+    delete_value("oauth_state")
 
 
 def render_google_connection():
@@ -90,16 +86,13 @@ def render_google_connection():
     if credentials and credentials.valid:
         st.session_state["google_connected"] = True
         st.success("Google account is connected.")
-        st.caption("OAuth token is stored locally on this computer.")
+        st.caption("OAuth token is stored encrypted in the Exdells database.")
 
     else:
         st.session_state["google_connected"] = False
 
         try:
-            authorization_url, state, verifier = (
-                get_authorization_url()
-            )
-
+            authorization_url, state, verifier = get_authorization_url()
             save_oauth_state(state, verifier)
 
             st.info(

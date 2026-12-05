@@ -1,39 +1,69 @@
 import os
+import json
+import base64
 from urllib.parse import urlparse
+
 from google_auth_oauthlib.flow import Flow
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
 from google.auth.exceptions import RefreshError
 
-from .google_config import (
-    CREDENTIALS_FILE,
-    TOKEN_FILE,
-    SCOPES,
-    REDIRECT_URI,
-)
+from .google_config import CREDENTIALS_FILE, SCOPES, REDIRECT_URI
+from .google_token_store import save_value, load_value
+
+
+def _get_client_config():
+    encoded = os.getenv("EXDELLS_GOOGLE_CLIENT_CONFIG_B64", "").strip()
+
+    if encoded:
+        try:
+            decoded = base64.b64decode(encoded, validate=True)
+            config = json.loads(decoded.decode("utf-8"))
+
+            if config.get("web") or config.get("installed"):
+                return config
+
+            raise ValueError("Google OAuth JSON must contain web or installed config.")
+
+        except Exception as exc:
+            raise ValueError(
+                "EXDELLS_GOOGLE_CLIENT_CONFIG_B64 is invalid. "
+                "Check the Base64-encoded Google OAuth client JSON."
+            ) from exc
+
+    if CREDENTIALS_FILE.exists():
+        with CREDENTIALS_FILE.open("r", encoding="utf-8") as file:
+            return json.load(file)
+
+    raise FileNotFoundError(
+        "Google OAuth credentials not found. Configure "
+        "EXDELLS_GOOGLE_CLIENT_CONFIG_B64 on Render or provide "
+        f"the local file: {CREDENTIALS_FILE}"
+    )
 
 
 def load_credentials():
-    if not TOKEN_FILE.exists():
+    token_json = load_value("google_token")
+
+    if not token_json:
         return None
 
-    credentials = Credentials.from_authorized_user_file(
-        str(TOKEN_FILE),
-        SCOPES
-    )
+    try:
+        token_data = json.loads(token_json)
+        credentials = Credentials.from_authorized_user_info(
+            token_data,
+            SCOPES
+        )
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return None
 
     if credentials.expired and credentials.refresh_token:
         try:
             credentials.refresh(Request())
         except RefreshError:
-            # Token was revoked or rejected. Preserve the old file
-            # until a fresh Google authorization replaces it.
             return None
 
-        TOKEN_FILE.write_text(
-            credentials.to_json(),
-            encoding="utf-8"
-        )
+        save_value("google_token", credentials.to_json())
 
     return credentials if credentials.valid else None
 
@@ -41,20 +71,14 @@ def load_credentials():
 def create_oauth_flow(state=None, code_verifier=None):
     redirect = urlparse(REDIRECT_URI)
 
-    # Allow HTTP OAuth transport only for local development.
     if (
         redirect.scheme == "http"
         and redirect.hostname in ("localhost", "127.0.0.1", "::1")
     ):
         os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
 
-    if not CREDENTIALS_FILE.exists():
-        raise FileNotFoundError(
-            f"OAuth credentials not found: {CREDENTIALS_FILE}"
-        )
-
-    flow = Flow.from_client_secrets_file(
-        str(CREDENTIALS_FILE),
+    flow = Flow.from_client_config(
+        _get_client_config(),
         scopes=SCOPES,
         state=state,
         code_verifier=code_verifier
@@ -91,11 +115,6 @@ def complete_authorization(
     )
 
     credentials = flow.credentials
-
-    TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
-    TOKEN_FILE.write_text(
-        credentials.to_json(),
-        encoding="utf-8"
-    )
+    save_value("google_token", credentials.to_json())
 
     return credentials
