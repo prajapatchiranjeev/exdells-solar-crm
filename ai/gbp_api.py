@@ -387,3 +387,48 @@ def find_matching_google_post(
         "post": None,
         "match_count": 0,
     }
+def publish_review_reply(account_name, location_id, review_id, comment):
+    """Publish an explicitly approved reply without overwriting an existing reply."""
+
+    if not account_name.startswith("accounts/"):
+        raise ValueError("Invalid Google Business Profile account name.")
+
+    if not location_id.startswith("locations/"):
+        raise ValueError("Invalid Google Business Profile location ID.")
+
+    if not review_id or "/" in review_id:
+        raise ValueError("Invalid Google review ID.")
+
+    comment = (comment or "").strip()
+
+    if not comment:
+        raise ValueError("Reply cannot be empty.")
+
+    if len(comment.encode("utf-8")) > 4096:
+        raise ValueError("Reply exceeds Google's 4096-byte limit.")
+
+    session = get_session()
+    review_name = f"{account_name}/{location_id}/reviews/{review_id}"
+
+    current = session.get(
+        f"{REVIEWS_API}/{review_name}",
+        timeout=30
+    )
+    current.raise_for_status()
+
+    review_data = current.json()
+    existing_reply = review_data.get("reviewReply") or {}
+
+    if existing_reply.get("comment", "").strip():
+        raise RuntimeError(
+            "This review already has a business reply. Publishing blocked."
+        )
+
+    response = session.put(
+        f"{REVIEWS_API}/{review_name}/reply",
+        json={"comment": comment},
+        timeout=30
+    )
+    response.raise_for_status()
+
+    return response.json() if response.content else {"success": True}

@@ -17,6 +17,7 @@ from ai.gbp_api import (
     list_reviews,
     get_location_performance,
     get_location_search_keywords,
+    publish_review_reply,
 )
 from ai.streamlit_google_auth import render_google_connection
 from ai.ollama_client import generate_review_reply
@@ -259,8 +260,48 @@ def render_review(review, location_label):
             "Edit AI reply before saving",
             value=st.session_state[draft_key],
             height=140,
-            key=f"editor_{location_label}_{review_id}"
+            key=f"editor_{location_label}_{review_id}",
+            on_change=lambda: st.session_state.__setitem__(
+                f"approve_publish_{location_label}_{review_id}", False
+            )
         )
+
+        approved_to_publish = st.checkbox(
+            "I have reviewed this reply and authorize publishing it to Google.",
+            key=f"approve_publish_{location_label}_{review_id}",
+            disabled=(not review_id or replied)
+        )
+
+        st.caption(
+            "Publishing sends this reply directly to the selected Google "
+            "Business Profile review. Please verify the customer and text."
+        )
+
+        if st.button(
+            "Publish Reply to Google",
+            key=f"publish_{location_label}_{review_id}",
+            type="primary",
+            disabled=(
+                not review_id
+                or replied
+                or not edited.strip()
+                or not approved_to_publish
+            )
+        ):
+            try:
+                with st.spinner("Publishing approved reply to Google..."):
+                    publish_review_reply(
+                        ACCOUNT_NAME,
+                        LOCATION_OPTIONS[location_label],
+                        review_id,
+                        edited.strip()
+                    )
+
+                st.success("Reply successfully published to Google.")
+                st.rerun()
+
+            except Exception as exc:
+                st.error(f"Could not publish reply: {exc}")
 
         if st.button(
             "Save Draft for Approval",
@@ -282,7 +323,8 @@ st.caption("Live Google Business Profile workspace | Exdells India Pvt. Ltd.")
 
 st.info(
     "Google Business Profile API Basic Access is approved. "
-    "Live account integration is active. Publishing remains disabled."
+    "Live account integration is active. Review replies can be published "
+    "manually after explicit human approval. AI never publishes replies automatically."
 )
 
 # Always render OAuth connection/reconnection controls before API calls.
