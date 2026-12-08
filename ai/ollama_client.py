@@ -1,8 +1,7 @@
-﻿import requests
+import os
+import requests
 
-OLLAMA_URL = "http://127.0.0.1:11434/api/generate"
-MODEL_NAME = "qwen2.5:3b"
-
+MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 
 def generate_text(
     prompt,
@@ -11,41 +10,105 @@ def generate_text(
     max_tokens=220,
     timeout=180
 ):
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+
+    if not api_key:
+        raise RuntimeError(
+            "GEMINI_API_KEY is missing. Configure it in the environment."
+        )
+
+    api_url = (
+        "https://generativelanguage.googleapis.com/v1beta/"
+        f"models/{MODEL_NAME}:generateContent"
+    )
+
     payload = {
-        "model": MODEL_NAME,
-        "prompt": prompt,
-        "stream": False,
-        "options": {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [{"text": prompt}]
+            }
+        ],
+        "generationConfig": {
             "temperature": temperature,
-            "num_predict": max_tokens
+            "maxOutputTokens": max_tokens
         }
     }
 
     if system:
-        payload["system"] = system
+        payload["systemInstruction"] = {
+            "parts": [{"text": system}]
+        }
 
     try:
         response = requests.post(
-            OLLAMA_URL,
+            api_url,
+            headers={
+                "x-goog-api-key": api_key,
+                "Content-Type": "application/json"
+            },
             json=payload,
             timeout=timeout
         )
-        response.raise_for_status()
-        return response.json().get("response", "").strip()
+
+        try:
+            response.raise_for_status()
+        except requests.exceptions.HTTPError:
+            try:
+                error_message = response.json().get(
+                    "error", {}
+                ).get("message", "Unknown API error")
+            except (ValueError, AttributeError):
+                error_message = "Unable to read API error response"
+
+            if response.status_code == 429:
+                raise RuntimeError(
+                    "Gemini API quota or rate limit reached. "
+                    "Please try again later."
+                )
+
+            if response.status_code in (401, 403):
+                raise RuntimeError(
+                    "Gemini API authentication failed. "
+                    "Check the API key and project access."
+                )
+
+            raise RuntimeError(
+                f"Gemini API error ({response.status_code}): "
+                f"{error_message}"
+            )
+
+        data = response.json()
+        candidates = data.get("candidates", [])
+
+        if not candidates:
+            raise RuntimeError(
+                "Gemini returned no response. "
+                "The request may have been blocked by safety filters."
+            )
+
+        parts = candidates[0].get("content", {}).get("parts", [])
+        result = "\n".join(
+            part.get("text", "")
+            for part in parts
+            if part.get("text")
+        ).strip()
+
+        if not result:
+            raise RuntimeError("Gemini returned an empty response.")
+
+        return result
 
     except requests.exceptions.ConnectionError:
         raise RuntimeError(
-            "Ollama is not running. Please start Ollama first."
+            "Could not connect to Gemini API. Check internet connectivity."
         )
     except requests.exceptions.Timeout:
         raise RuntimeError(
-            "AI response timed out. Please try again."
+            "Gemini AI response timed out. Please try again."
         )
     except requests.exceptions.RequestException as exc:
-        raise RuntimeError(f"Ollama error: {exc}")
-
-
-
+        raise RuntimeError(f"Gemini connection error: {exc}")
 def generate_review_reply(review, rating, language="English"):
     system = (
         "You are Exdells India Private Limited's professional "
