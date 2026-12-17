@@ -1,5 +1,8 @@
-﻿import os
+import os
 import re
+import atexit
+import threading
+from psycopg_pool import ConnectionPool
 
 import psycopg
 from psycopg import Cursor
@@ -49,15 +52,91 @@ class CompatConnection(psycopg.Connection):
         )
 
 
-def connect():
-    load_dotenv(".env", override=True)
-    url = os.getenv("DATABASE_URL")
-    if not url:
-        raise RuntimeError("DATABASE_URL is missing from .env")
 
-    return psycopg.connect(
-        url,
-        cursor_factory=CompatCursor,
-        row_factory=hybrid_row,
-        connect_timeout=15,
-    )
+_pool = None
+_pool_lock = threading.Lock()
+
+
+def _get_pool():
+    global _pool
+
+    with _pool_lock:
+        if _pool is not None:
+            return _pool
+
+        load_dotenv(".env", override=True)
+        url = os.getenv("DATABASE_URL")
+
+        if not url:
+            raise RuntimeError("DATABASE_URL is missing")
+
+        pool = ConnectionPool(
+            conninfo=url,
+            min_size=1,
+            max_size=5,
+            timeout=12,
+            max_idle=300,
+            max_lifetime=1800,
+            reconnect_timeout=60,
+            kwargs={
+                "cursor_factory": CompatCursor,
+                "row_factory": hybrid_row,
+                "connect_timeout": 5,
+            },
+            check=ConnectionPool.check_connection,
+            open=False,
+            name="exdells_crm_pool",
+        )
+
+        pool.open()
+        _pool = pool
+        return _pool
+
+
+class PooledConnection:
+    def __init__(self, pool):
+        self._pool = pool
+        self._connection = pool.getconn(timeout=12)
+        self._released = False
+
+    def __getattr__(self, name):
+        if self._released:
+            raise RuntimeError("Connection already released")
+        return getattr(self._connection, name)
+
+    def __enter__(self):
+        if self._released:
+            raise RuntimeError("Connection already released")
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            if exc_type is None:
+                self._connection.commit()
+            else:
+                self._connection.rollback()
+        finally:
+            self.close()
+
+        return False
+
+    def close(self):
+        if not self._released:
+            self._released = True
+            self._pool.putconn(self._connection)
+
+
+def connect():
+    return PooledConnection(_get_pool())
+
+
+def close_pool():
+    global _pool
+
+    with _pool_lock:
+        if _pool is not None:
+            _pool.close()
+            _pool = None
+
+
+atexit.register(close_pool)
