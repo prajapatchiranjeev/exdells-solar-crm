@@ -1252,7 +1252,7 @@ with tab_new:
             "Specification": "Mild steel pre-galvanised module mounting structure including civil work for RCC roof. Leg size: 60x60x2 mm. Purlin / rafter: 60x60x2 mm / 40x40x2 mm. Base plate: 200x200x6 mm with 4 anchor fasteners per base plate.",
             "Qty": "1 set",
             "Make": "TATA",
-            "Warranty": "30 years"
+            "Warranty": "25 years"
         },
         {
             "S.No.": 3,
@@ -1291,6 +1291,14 @@ with tab_new:
             "Item": "Electrical Work",
             "Specification": "Experienced electrical engineers and technicians for installation and electrical work at site, executed as per approved drawing and Single Line Diagram (SLD).",
             "Qty": "As per drawing & SLD",
+            "Make": "EXDELLS execution team",
+            "Warranty": "As per agreed scope"
+        },
+        {
+            "S.No.": 8,
+            "Item": "Wiring & Cable Laying",
+            "Specification": "DC and AC cable laying, routing, termination, labeling and testing as per approved drawing and SLD. Confirm cable supply and installation scope before issuing.",
+            "Qty": "As per approved SLD",
             "Make": "EXDELLS execution team",
             "Warranty": "As per agreed scope"
         }
@@ -1838,7 +1846,7 @@ with tab_new:
             item_name = str(item.get("Item", "")).strip().upper()
             if "MOUNTING" in item_name and make == "TATA":
                 if not str(item.get("Warranty", "")).strip():
-                    item["Warranty"] = "30 years"
+                    item["Warranty"] = "25 years"
             elif "SOLAR PV" in item_name and make in ("ADANI", "WAAREE", "ADANI / WAAREE"):
                 if not str(item.get("Warranty", "")).strip():
                     item["Warranty"] = "30 years power warranty"
