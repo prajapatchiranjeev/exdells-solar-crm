@@ -22,7 +22,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle,
-    PageBreak, Flowable, Image as PDFImage, KeepTogether
+    PageBreak, CondPageBreak, Flowable, Image as PDFImage, KeepTogether
 )
 
 
@@ -389,14 +389,14 @@ def make_pdf(data, items):
         ]))
         return [Spacer(1, 2.5*mm), heading, Spacer(1, 1.2*mm)]
 
-    def make_table(rows, widths, header=True, font=8.2, cell_padding=7):
+    def make_table(rows, widths, header=True, font=8.2, cell_padding=7, vertical_padding=5):
         t = Table(rows, colWidths=widths, repeatRows=1 if header else 0, hAlign="LEFT")
         cmds = [
             ("VALIGN",(0,0),(-1,-1),"TOP"),
             ("LEFTPADDING",(0,0),(-1,-1),cell_padding),
             ("RIGHTPADDING",(0,0),(-1,-1),cell_padding),
-            ("TOPPADDING",(0,0),(-1,-1),5),
-            ("BOTTOMPADDING",(0,0),(-1,-1),5),
+            ("TOPPADDING",(0,0),(-1,-1),vertical_padding),
+            ("BOTTOMPADDING",(0,0),(-1,-1),vertical_padding),
             ("LINEBELOW",(0,0),(-1,-1),0.35,LINE),
             ("FONTSIZE",(0,0),(-1,-1),font),
         ]
@@ -801,9 +801,9 @@ def make_pdf(data, items):
     story.append(make_table(
         technical_rows,
         [11*mm, 27*mm, 68*mm, 16*mm, 27*mm, 27*mm],
-        True, 7.2, 3
+        True, 7.2, 3, vertical_padding=2
     ))
-    story += section("Engineering and quality notes")
+    engineering_notes = section("Engineering and quality notes")
     for note in [
         "Final module count, DC/AC ratio and inverter configuration will be confirmed in the approved design.",
         "Structure design, wind loading, anchoring and waterproofing details are subject to roof/site assessment.",
@@ -811,16 +811,17 @@ def make_pdf(data, items):
         "Grid synchronisation, net-metering and export arrangements are subject to local DISCOM requirements and approvals.",
         "Equipment makes and warranties are as specified in the final approved bill of materials and OEM documentation."
     ]:
-        story.append(P("? " + esc(note), "SmallX"))
+        engineering_notes.append(P("- " + esc(note), "SmallX"))
 
-    story += [
+    engineering_notes += [
         Spacer(1, 2*mm),
         P("<b>Important design note:</b> Equipment quantities and specifications are indicative until site survey, "
           "structural assessment and engineering approval are completed.", "SmallX"),
-        PageBreak()
     ]
+    story.append(KeepTogether(engineering_notes))
+    story.append(CondPageBreak(95*mm))
 
-    # PAGE 5 - COMMERCIAL TERMS, DOCUMENT CHECKLIST & BANKING
+    # COMMERCIAL TERMS AND DOCUMENT CHECKLIST
     story += [
         Spacer(1, 4*mm),
         P("COMMERCIAL & CUSTOMER INFORMATION", "GoldX"),
@@ -867,7 +868,7 @@ def make_pdf(data, items):
         "Cancelled cheque of the relevant bank account.",
         "Property ownership document / property proof (copy).",
         "Latest electricity bill.",
-        "Stamp paper of ?500 denomination, 2 numbers, for the agreement between customer and company, as applicable.",
+        "Stamp paper of ₹500 denomination, 2 numbers, for the agreement between customer and company, as applicable.",
         "Registered mobile number for OTP verification and portal login.",
         "Site latitude and longitude."
     ]
@@ -890,7 +891,7 @@ def make_pdf(data, items):
     for i, item in enumerate(loan_docs, 1):
         story.append(P(f"<b>{i}.</b> {esc(item)}", "SmallX"))
 
-    story.append(PageBreak())
+    story.append(CondPageBreak(160*mm))
     story += [
         Spacer(1, 2*mm),
         P("PROJECT PAYMENT & CLOSING DETAILS", "GoldX"),
