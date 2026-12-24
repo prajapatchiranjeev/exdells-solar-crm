@@ -656,7 +656,10 @@ def make_pdf(data, items):
 
     summary = [
         [P("PROPOSAL", "GoldX"), P("DATE", "GoldX"), P("SYSTEM", "GoldX"), P("CAPACITY", "GoldX")],
-        [P(f"<b>{esc(data['quotation_no'])}</b>"), P(esc(data["proposal_date"])),
+        [P(f"<b>{esc(data['quotation_no'])}</b>" + (
+            f"<br/>R{data['revision']['number']} of {esc(data['revision']['parent_reference'])}"
+            if data.get("revision") else ""
+        )), P(esc(data["proposal_date"])),
          P(f"<b>{esc(data['system_type'])}</b>"), P(f"<b>{data['capacity']:g} kW</b>")]
     ]
     stbl = Table(summary, colWidths=[52*mm, 38*mm, 43*mm, 43*mm])
@@ -982,9 +985,219 @@ border:1px solid #D1AD5A66;margin-bottom:18px;">
 </div>
 """,unsafe_allow_html=True)
 
+_QUOTE_REVISION_FIELDS = {'customer_name': ('customer_name', 'text', None, None, None, 'quote_revision_customer_name'), 'phone': ('phone', 'text', None, None, None, 'quote_revision_phone'), 'quotation_contact': ('contact_phone', 'text', None, None, None, 'quote_revision_quotation_contact'), 'customer_email': ('email', 'text', None, None, None, 'quote_revision_customer_email'), 'customer_type': ('customer_type', 'choice', None, None, ['Domestic', 'Commercial', 'Institutional', 'Industrial'], 'quote_revision_customer_type'), 'roof_type': ('roof_type', 'choice', None, None, ['RCC', 'Metal sheet', 'Tin shed', 'Ground mounted', 'Other'], 'quote_revision_roof_type'), 'capacity': ('capacity', 'float', 0.5, 500.0, None, 'quote_revision_capacity'), 'system_type': ('system_type', 'choice', None, None, ['On-grid', 'Hybrid', 'Off-grid'], 'quote_revision_system_type'), 'site_address': ('site_address', 'text', None, None, None, 'quote_revision_site_address'), 'validity_days': ('validity_days', 'int', 1, 90, None, 'quote_revision_validity_days'), 'base_amount': ('base_amount', 'float', 0.0, None, None, 'quote_revision_base_amount'), 'gst_rate': ('gst_rate', 'float', 0.0, 100.0, None, 'quote_revision_gst_rate'), 'advance_percent': ('advance_percent', 'int', 0, 100, None, 'quote_revision_advance_percent'), 'show_subsidy': ('show_subsidy', 'bool', None, None, None, 'quote_revision_show_subsidy'), 'yield_per_kw': ('yield_per_kw', 'int', 500, 2200, None, 'quote_revision_yield_per_kw'), 'tariff': ('tariff', 'float', 0.0, 100.0, None, 'quote_revision_tariff'), 'self_consumption': ('self_consumption', 'int', 10, 100, None, 'quote_revision_self_consumption'), 'degradation': ('degradation', 'float', 0.0, 3.0, None, 'quote_revision_degradation'), 'tariff_escalation': ('tariff_escalation', 'float', 0.0, 15.0, None, 'quote_revision_tariff_escalation'), 'lifetime_years': ('lifetime_years', 'choice', None, None, [20, 25, 30], 'quote_revision_lifetime_years'), 'delivery_days': ('delivery_days', 'int', 1, 180, None, 'quote_revision_delivery_days'), 'bank_account': ('bank_account', 'text', None, None, None, 'quote_revision_bank_account'), 'ifsc': ('ifsc', 'text', None, None, None, 'quote_revision_ifsc'), 'bank_branch': ('bank_branch', 'text', None, None, None, 'quote_revision_bank_branch'), 'subsidy': ('subsidy', 'float', 0.0, None, None, 'quote_revision_subsidy')}
+_QUOTE_REVISION_DEFAULTS = {'quote_revision_customer_name': '', 'quote_revision_phone': '', 'quote_revision_quotation_contact': '', 'quote_revision_customer_email': '', 'quote_revision_customer_type': 'Domestic', 'quote_revision_roof_type': 'RCC', 'quote_revision_capacity': 5.0, 'quote_revision_system_type': 'On-grid', 'quote_revision_site_address': 'Jaipur, Rajasthan', 'quote_revision_validity_days': 10, 'quote_revision_base_amount': 229568.41, 'quote_revision_gst_rate': 8.9, 'quote_revision_advance_percent': 25, 'quote_revision_show_subsidy': True, 'quote_revision_yield_per_kw': 1500, 'quote_revision_tariff': 8.0, 'quote_revision_self_consumption': 85, 'quote_revision_degradation': 0.5, 'quote_revision_tariff_escalation': 3.0, 'quote_revision_lifetime_years': 25, 'quote_revision_delivery_days': 45, 'quote_revision_bank_account': '29040200020720', 'quote_revision_ifsc': 'BARB0KALWAR', 'quote_revision_bank_branch': 'SK Gold Star Plot No 11 Scheme No 21 Ambe NR, Jaipur 302012', 'quote_revision_subsidy': 78000.0}
+
+# Immutable quotation revisions: retain original numbers, PDF bytes and data.
+def _quote_revision_actor():
+    user = st.session_state.get("exdells_user")
+    uid = user.get("id") if isinstance(user, dict) else None
+    if type(uid) is not int or uid <= 0:
+        raise ValueError("An authenticated employee is required.")
+    return uid
+
+
+def _quote_revision_document(row):
+    raw = row["data_json"]
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    if not isinstance(raw, dict) or not isinstance(raw.get("quotation"), dict):
+        raise ValueError("This quotation has no editable saved data.")
+    q = raw["quotation"]
+    items = raw.get("items")
+    if not isinstance(items, list) or not items or len(items) > 200:
+        raise ValueError("Saved equipment is missing or unsupported.")
+    if str(q.get("quotation_no")) != str(row["quotation_no"]):
+        raise ValueError("Saved quotation identity mismatch.")
+    return q, items
+
+
+def _quote_revision_link(row):
+    q, _ = _quote_revision_document(row)
+    parent = int(row["id"])
+    r = q.get("revision")
+    if r is None:
+        root, level = parent, 0
+    else:
+        if not isinstance(r, dict):
+            raise ValueError("Invalid revision lineage.")
+        root, level = r.get("root_id"), r.get("number")
+        if type(root) is not int or root <= 0 or type(level) is not int or level < 1 or root >= parent:
+            raise ValueError("Invalid revision lineage.")
+    return {"root_id": root, "parent_id": parent,
+            "parent_reference": str(row["quotation_no"]), "number": level + 1}
+
+
+def _quote_revision_read(con, identity):
+    row = con.execute(
+        "SELECT id, quotation_no, data_json FROM quotations WHERE id=?",
+        (identity,)
+    ).fetchone()
+    if not row:
+        raise ValueError("The source quotation is no longer available.")
+    return row
+
+
+def _quote_revision_check_latest(con, link):
+    # PostgreSQL transaction-scoped lock, scoped to one original quotation.
+    # This serializes revisions made through this application, not arbitrary SQL writers.
+    con.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+        ("exdells:quotation-revision:" + str(link["root_id"]),)
+    )
+    parent = _quote_revision_read(con, link["parent_id"])
+    if _quote_revision_link(parent) != link:
+        raise ValueError("Source quotation changed. Load it again.")
+    latest = con.execute(
+        """SELECT id FROM quotations
+           WHERE (data_json::jsonb #>> '{quotation,revision,root_id}') = ?
+           ORDER BY id DESC LIMIT 1""",
+        (str(link["root_id"]),)
+    ).fetchone()
+    latest_id = int(latest["id"]) if latest else link["root_id"]
+    if latest_id != link["parent_id"]:
+        raise ValueError("A newer revision exists. Load the latest saved quotation.")
+
+
+def _quote_revision_prepare(row):
+    import math
+    import re
+    q, items = _quote_revision_document(row)
+    link = _quote_revision_link(row)
+    values = {}
+    for field, spec in _QUOTE_REVISION_FIELDS.items():
+        saved, kind, minimum, maximum, options, key = spec
+        if saved not in q:
+            raise ValueError("Saved quotation is missing " + saved + ".")
+        value = q[saved]
+        if kind == "text":
+            if not isinstance(value, str):
+                raise ValueError("Invalid saved " + saved)
+        elif kind == "bool":
+            if type(value) is not bool:
+                raise ValueError("Invalid saved " + saved)
+        elif kind in ("int", "float"):
+            if type(value) not in (int, float) or not math.isfinite(value):
+                raise ValueError("Invalid saved " + saved)
+            if kind == "int" and int(value) != value:
+                raise ValueError("Invalid saved " + saved)
+            value = int(value) if kind == "int" else float(value)
+            if (minimum is not None and value < minimum) or (maximum is not None and value > maximum):
+                raise ValueError("Saved value is outside current limits: " + saved)
+        elif kind == "choice":
+            if value not in options:
+                raise ValueError("Unsupported saved " + saved)
+        values[key] = value
+
+    columns = ["S.No.", "Item", "Specification", "Qty", "Make", "Warranty"]
+    cleaned = []
+    for index, item in enumerate(items, 1):
+        if not isinstance(item, dict) or not isinstance(item.get("Item"), str) or not item["Item"].strip():
+            raise ValueError("Invalid saved equipment row.")
+        cleaned.append({"S.No.": index, **{
+            col: str(item.get(col, "") if item.get(col) is not None else "")
+            for col in columns[1:]
+        }})
+    wattage = q.get("module_wattage")
+    if wattage is None:
+        panel_watts = set()
+        for item in cleaned:
+            if item["Item"] == "Solar PV Modules":
+                match = re.search(r"\b(\d{3,4})\s*Wp\b", item["Specification"], re.IGNORECASE)
+                if match:
+                    panel_watts.add(int(match.group(1)))
+        if len(panel_watts) != 1:
+            raise ValueError("Legacy module wattage cannot be inferred. Create a fresh quotation.")
+        wattage = panel_watts.pop()
+    if type(wattage) is not int or not 250 <= wattage <= 1000:
+        raise ValueError("Invalid saved module wattage.")
+    values["quote_module_wattage_v6"] = wattage
+    values["quote_revision_proposal_date"] = date.today()
+    context = {"capacity": float(q["capacity"]), "module_wattage": wattage,
+               "system_type": q["system_type"]}
+    return {"values": values, "items": cleaned, "context": context, "link": link}
+
+
+def _quote_revision_clear():
+    keys = [spec[-1] for spec in _QUOTE_REVISION_FIELDS.values()]
+    keys += ["quote_revision_proposal_date", "quote_draft_number",
+             "quote_module_wattage_v6", "quote_equipment_state_v5",
+             "quote_equipment_context_v5", "quote_live_preview_v1",
+             "quote_revision_link", "quote_ai_result_v7", "quote_ai_consent_v7",
+             "quote_battery_enabled_v6"]
+    for key in keys:
+        st.session_state.pop(key, None)
+    st.session_state.update(_QUOTE_REVISION_DEFAULTS)
+    st.session_state["quote_revision_quotation_contact"] = PHONE
+    st.session_state["quote_revision_proposal_date"] = date.today()
+    st.session_state["quote_module_wattage_v6"] = 560
+    # Never reuse a prior editor widget identifier.
+    st.session_state["quote_equipment_revision_v5"] = (
+        int(st.session_state.get("quote_equipment_revision_v5", 0)) + 1
+    )
+
+
+def _quote_revision_bind_owner():
+    # Do not show a previous employee's draft to a different authenticated employee.
+    try:
+        uid = _quote_revision_actor()
+    except ValueError:
+        st.error("Unable to verify the authenticated employee.")
+        st.stop()
+    previous = st.session_state.get("quote_revision_owner")
+    if previous is not None and previous != uid:
+        _quote_revision_clear()
+        st.session_state.pop("quote_revision_pending", None)
+        try:
+            st.session_state["quote_draft_number"] = next_quote_number()
+        except Exception:
+            st.error("Database unavailable. Please retry.")
+            st.stop()
+        for key in list(st.session_state.keys()):
+            if str(key).startswith(("quote_share_", "quote_revision_confirm_")):
+                st.session_state.pop(key, None)
+    st.session_state["quote_revision_owner"] = uid
+
+
+def _quote_revision_apply():
+    pending = st.session_state.pop("quote_revision_pending", None)
+    if pending is None:
+        return
+    try:
+        _quote_revision_actor()
+        number = next_quote_number()
+        table = pd.DataFrame(pending["items"])
+        generation = int(st.session_state.get("quote_equipment_revision_v5", 0)) + 1
+        _quote_revision_clear()
+        st.session_state.update(pending["values"])
+        st.session_state["quote_draft_number"] = number
+        st.session_state["quote_equipment_state_v5"] = table
+        st.session_state["quote_equipment_context_v5"] = pending["context"]
+        st.session_state["quote_equipment_revision_v5"] = generation
+        st.session_state["quote_revision_link"] = pending["link"]
+        st.success("Revision draft loaded. Open Create quotation to review and edit.")
+    except Exception:
+        st.error("Could not load the revision draft. Select the saved quotation and retry.")
+
+_quote_revision_bind_owner()
+_quote_revision_apply()
+
 tab_new,tab_history = st.tabs(["Create quotation","Quotation history"])
 
 with tab_new:
+    revision_link = st.session_state.get("quote_revision_link")
+    if revision_link:
+        st.info(f"Revision R{revision_link['number']} of {revision_link['parent_reference']}. "
+                "Saving creates a new reference and preserves the original.")
+        if st.button("Discard revision and start a blank quotation", key="quote_revision_cancel"):
+            try:
+                fresh_number = next_quote_number()
+            except Exception:
+                st.error("Could not allocate a new proposal number. Retry.")
+            else:
+                _quote_revision_clear()
+                st.session_state["quote_draft_number"] = fresh_number
+                st.rerun()
     st.subheader("1. Customer & project")
     a,b,c = st.columns(3)
     with a:
@@ -1005,29 +1218,29 @@ with tab_new:
             "Proposal number",
             key="quote_draft_number"
         )
-        proposal_date = st.date_input("Proposal date",value=date.today())
-        customer_name = st.text_input("Customer name *")
-        phone = st.text_input("Mobile number")
-        quotation_contact = st.text_input("Quotation contact number(s)", value=PHONE, help="PDF par dikhne wala contact; default company numbers hain.")
+        proposal_date = st.date_input("Proposal date",value=date.today(), key='quote_revision_proposal_date')
+        customer_name = st.text_input("Customer name *", key='quote_revision_customer_name')
+        phone = st.text_input("Mobile number", key='quote_revision_phone')
+        quotation_contact = st.text_input("Quotation contact number(s)", value=PHONE, help="PDF par dikhne wala contact; default company numbers hain.", key='quote_revision_quotation_contact')
     with b:
-        customer_email = st.text_input("Customer email")
-        customer_type = st.selectbox("Building category",["Domestic","Commercial","Institutional","Industrial"])
-        roof_type = st.selectbox("Roof type",["RCC","Metal sheet","Tin shed","Ground mounted","Other"])
-        capacity = st.number_input("System capacity (kW)",min_value=0.5,max_value=500.0,value=5.0,step=0.5)
+        customer_email = st.text_input("Customer email", key='quote_revision_customer_email')
+        customer_type = st.selectbox("Building category",["Domestic","Commercial","Institutional","Industrial"], key='quote_revision_customer_type')
+        roof_type = st.selectbox("Roof type",["RCC","Metal sheet","Tin shed","Ground mounted","Other"], key='quote_revision_roof_type')
+        capacity = st.number_input("System capacity (kW)",min_value=0.5,max_value=500.0,value=5.0,step=0.5, key='quote_revision_capacity')
     with c:
-        system_type = st.selectbox("System configuration",["On-grid","Hybrid","Off-grid"])
-        site_address = st.text_area("Installation address",value="Jaipur, Rajasthan",height=95)
-        validity_days = st.number_input("Offer validity (days)",min_value=1,max_value=90,value=10)
+        system_type = st.selectbox("System configuration",["On-grid","Hybrid","Off-grid"], key='quote_revision_system_type')
+        site_address = st.text_area("Installation address",value="Jaipur, Rajasthan",height=95, key='quote_revision_site_address')
+        validity_days = st.number_input("Offer validity (days)",min_value=1,max_value=90,value=10, key='quote_revision_validity_days')
 
     st.divider()
     st.subheader("2. Commercial pricing")
     p1,p2,p3 = st.columns(3)
     with p1:
-        base_amount = st.number_input("EPC base amount (?)",min_value=0.0,value=229568.41,step=1000.0)
+        base_amount = st.number_input("EPC base amount (?)",min_value=0.0,value=229568.41,step=1000.0, key='quote_revision_base_amount')
     with p2:
-        gst_rate = st.number_input("GST rate (%) - verify",min_value=0.0,max_value=100.0,value=8.9,step=0.1)
+        gst_rate = st.number_input("GST rate (%) - verify",min_value=0.0,max_value=100.0,value=8.9,step=0.1, key='quote_revision_gst_rate')
     with p3:
-        advance_percent = st.number_input("Advance payment (%)",min_value=0,max_value=100,value=25)
+        advance_percent = st.number_input("Advance payment (%)",min_value=0,max_value=100,value=25, key='quote_revision_advance_percent')
 
     gst_amount = round(base_amount*gst_rate/100,2)
     total = round(base_amount+gst_amount,2)
@@ -1039,23 +1252,23 @@ with tab_new:
     show_subsidy = False
     subsidy = 0.0
     if customer_type == "Domestic" and system_type in ["On-grid","Hybrid"]:
-        show_subsidy = st.checkbox("Show indicative subsidy note",value=True)
+        show_subsidy = st.checkbox("Show indicative subsidy note",value=True, key='quote_revision_show_subsidy')
         if show_subsidy:
-            subsidy = st.number_input("Indicative subsidy amount (?)",min_value=0.0,value=78000.0,step=1000.0)
+            subsidy = st.number_input("Indicative subsidy amount (?)",min_value=0.0,value=78000.0,step=1000.0, key='quote_revision_subsidy')
 
     st.divider()
     st.subheader("3. Solar generation & savings assumptions")
     st.caption("Estimates are editable. Use a site-specific design and the customer's actual electricity bill wherever available.")
     f1,f2,f3 = st.columns(3)
     with f1:
-        yield_per_kw = st.number_input("Annual yield (kWh per kW)",min_value=500,max_value=2200,value=1500,step=25)
-        tariff = st.number_input("Electricity tariff (? / unit)",min_value=0.0,max_value=100.0,value=8.0,step=0.25)
+        yield_per_kw = st.number_input("Annual yield (kWh per kW)",min_value=500,max_value=2200,value=1500,step=25, key='quote_revision_yield_per_kw')
+        tariff = st.number_input("Electricity tariff (? / unit)",min_value=0.0,max_value=100.0,value=8.0,step=0.25, key='quote_revision_tariff')
     with f2:
-        self_consumption = st.slider("Self-consumed solar energy (%)",min_value=10,max_value=100,value=85)
-        degradation = st.number_input("Annual module degradation (%)",min_value=0.0,max_value=3.0,value=0.5,step=0.1)
+        self_consumption = st.slider("Self-consumed solar energy (%)",min_value=10,max_value=100,value=85, key='quote_revision_self_consumption')
+        degradation = st.number_input("Annual module degradation (%)",min_value=0.0,max_value=3.0,value=0.5,step=0.1, key='quote_revision_degradation')
     with f3:
-        tariff_escalation = st.number_input("Annual tariff escalation (%)",min_value=0.0,max_value=15.0,value=3.0,step=0.5)
-        lifetime_years = st.selectbox("Projection period (years)",[20,25,30],index=1)
+        tariff_escalation = st.number_input("Annual tariff escalation (%)",min_value=0.0,max_value=15.0,value=3.0,step=0.5, key='quote_revision_tariff_escalation')
+        lifetime_years = st.selectbox("Projection period (years)",[20,25,30],index=1, key='quote_revision_lifetime_years')
 
     annual_gen_preview = capacity*yield_per_kw
     saving_preview = annual_gen_preview*self_consumption/100*tariff
@@ -1368,7 +1581,7 @@ with tab_new:
         st.session_state[equipment_state_key] = (
             default_items.copy(deep=True)
         )
-        st.session_state[equipment_revision_key] = 0
+        st.session_state[equipment_revision_key] = int(st.session_state.get(equipment_revision_key, 0))
         st.session_state[equipment_context_key] = (
             current_context.copy()
         )
@@ -1630,6 +1843,13 @@ with tab_new:
         "make, quantity and warranty before issuing."
     )
 
+    item_options = list(dict.fromkeys(item_options + [
+        str(x) for x in equipment_base["Item"] if str(x).strip()
+    ]))
+    make_options = list(dict.fromkeys(make_options + [
+        str(x) for x in equipment_base["Make"] if str(x).strip()
+    ]))
+
     edited_items = st.data_editor(
         equipment_base,
         num_rows="dynamic",
@@ -1787,11 +2007,11 @@ with tab_new:
     st.subheader("5. Execution, payment & banking")
     t1,t2,t3 = st.columns(3)
     with t1:
-        delivery_days = st.number_input("Target delivery / installation days",min_value=1,max_value=180,value=45)
-        bank_account = st.text_input("Bank account number",value="29040200020720")
+        delivery_days = st.number_input("Target delivery / installation days",min_value=1,max_value=180,value=45, key='quote_revision_delivery_days')
+        bank_account = st.text_input("Bank account number",value="29040200020720", key='quote_revision_bank_account')
     with t2:
-        ifsc = st.text_input("IFSC",value="BARB0KALWAR")
-        bank_branch = st.text_input("Bank branch",value="SK Gold Star Plot No 11 Scheme No 21 Ambe NR, Jaipur 302012")
+        ifsc = st.text_input("IFSC",value="BARB0KALWAR", key='quote_revision_ifsc')
+        bank_branch = st.text_input("Bank branch",value="SK Gold Star Plot No 11 Scheme No 21 Ambe NR, Jaipur 302012", key='quote_revision_bank_branch')
     with t3:
         st.caption("Payment milestones, bank details and execution timeline can be edited before issuing.")
 
@@ -1841,6 +2061,9 @@ with tab_new:
             "tariff_escalation":tariff_escalation,
             "lifetime_years":lifetime_years
         }
+        payload["module_wattage"] = int(module_wattage)
+        if revision_link:
+            payload["revision"] = dict(revision_link)
         items = edited_items.fillna("").to_dict("records")
         for item in items:
             make = str(item.get("Make", "")).strip().upper()
@@ -2025,11 +2248,17 @@ with tab_new:
         else:
             try:
                 payload, items = prepare_quote_payload()
+                if revision_link:
+                    from datetime import timezone
+                    payload["revision"]["employee_id"] = _quote_revision_actor()
+                    payload["revision"]["saved_at"] = datetime.now(timezone.utc).isoformat()
                 pdf_bytes,projection = make_pdf(payload,items)
                 safe_no = "".join(ch for ch in quotation_no if ch.isalnum() or ch in "-_")
                 pdf_filename = f"{safe_no}.pdf"
 
                 with connect() as con:
+                    if revision_link:
+                        _quote_revision_check_latest(con, revision_link)
                     con.execute("""
                         INSERT INTO quotations
                         (quotation_no,customer_name,phone,total,pdf_path,data_json,created_at,pdf_data)
@@ -2051,6 +2280,8 @@ with tab_new:
                     file_name=pdf_filename,mime="application/pdf",
                     type="primary",use_container_width=True)
                 st.caption("PDF securely saved in the CRM database.")
+            except ValueError as exc:
+                st.error(str(exc))
             except psycopg.IntegrityError:
                 st.error("Proposal number already exists. Click Get new proposal number and retry.")
             except Exception as exc:
@@ -2644,6 +2875,27 @@ with tab_history:
         }
         selected = st.selectbox("Select quotation to download",list(options.keys()))
         record = options[selected]
+        try:
+            with connect() as con:
+                revision_row = _quote_revision_read(con, record["id"])
+            revision_doc, _ = _quote_revision_document(revision_row)
+            saved_revision = revision_doc.get("revision")
+            if isinstance(saved_revision, dict):
+                st.caption(f"Revision R{saved_revision.get('number')} | Previous: "
+                           f"{saved_revision.get('parent_reference')} | Employee ID: "
+                           f"{saved_revision.get('employee_id', 'Unknown')} | "
+                           f"{saved_revision.get('saved_at', '')}")
+            replace_draft = st.checkbox("Replace my current draft with this saved quotation",
+                                        key=f"quote_revision_confirm_{record['id']}")
+            if st.button("Edit as new revision", key=f"quote_revision_load_{record['id']}",
+                         disabled=not replace_draft):
+                _quote_revision_actor()
+                st.session_state["quote_revision_pending"] = _quote_revision_prepare(revision_row)
+                st.rerun()
+        except ValueError as exc:
+            st.warning(str(exc))
+        except Exception:
+            st.warning("Revision data unavailable. The saved PDF can still be downloaded.")
         safe_no = "".join(
             ch for ch in str(record["quotation_no"])
             if ch.isalnum() or ch in "-_"
